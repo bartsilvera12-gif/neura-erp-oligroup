@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { getSorteos } from "@/lib/sorteos/actions";
+import { cambiarEstadoSorteo, getSorteos } from "@/lib/sorteos/actions";
 import type { SorteosVentasKpis } from "@/lib/sorteos/ventas-kpis";
 import type { Sorteo } from "@/lib/sorteos/types";
 
@@ -193,6 +193,38 @@ function NavTabs() {
 export default function SorteosListClient({ ventasKpis: ventasKpisInitial }: { ventasKpis: SorteosVentasKpis }) {
   const [rows, setRows] = useState<Sorteo[]>([]);
   const [cargando, setCargando] = useState(true);
+  const [cambiandoId, setCambiandoId] = useState<string | null>(null);
+  const [errorEstado, setErrorEstado] = useState<string | null>(null);
+
+  /**
+   * Detener: pasa el sorteo a `cerrado` y el bot deja de vender desde ese momento (mismo efecto que el
+   * cierre automático por fecha, sin margen). Reabrir: vuelve a `activo`; si la fecha del sorteo ya pasó,
+   * el cierre automático lo vuelve a cerrar en menos de un minuto, por eso se avisa.
+   */
+  async function cambiarEstado(s: Sorteo, estado: "activo" | "cerrado") {
+    const fechaPasada = s.fecha_sorteo != null && Date.parse(s.fecha_sorteo) <= Date.now();
+    const pregunta =
+      estado === "cerrado"
+        ? `¿Detener el sorteo "${s.nombre}"?\n\nEl bot deja de vender desde ya: a quien escriba le avisa que las ventas cerraron.`
+        : fechaPasada
+          ? `La fecha de "${s.nombre}" ya pasó: si lo reabrís, el cierre automático lo vuelve a cerrar en un minuto.\n\nCambiá primero la fecha en Editar.`
+          : `¿Reabrir las ventas de "${s.nombre}"?`;
+    if (estado === "activo" && fechaPasada) {
+      window.alert(pregunta);
+      return;
+    }
+    if (!window.confirm(pregunta)) return;
+    setErrorEstado(null);
+    setCambiandoId(s.id);
+    try {
+      const actualizado = await cambiarEstadoSorteo(s.id, estado);
+      setRows((prev) => prev.map((r) => (r.id === s.id ? actualizado : r)));
+    } catch (e) {
+      setErrorEstado(e instanceof Error ? e.message : "No se pudo cambiar el estado del sorteo.");
+    } finally {
+      setCambiandoId(null);
+    }
+  }
 
   /**
    * KPIs: la página `/sorteos` ya no los calcula server-side para no bloquear
@@ -311,6 +343,12 @@ export default function SorteosListClient({ ventasKpis: ventasKpisInitial }: { v
           </span>
         </div>
 
+        {errorEstado ? (
+          <div role="alert" className="border-b border-rose-100 bg-rose-50 px-5 py-2.5 text-xs font-medium text-rose-700">
+            {errorEstado}
+          </div>
+        ) : null}
+
         {cargando ? (
           <div className="flex items-center justify-center gap-3 py-16 text-sm text-slate-500">
             <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-[#4FAEB2]" />
@@ -366,12 +404,33 @@ export default function SorteosListClient({ ventasKpis: ventasKpisInitial }: { v
                         {s.total_boletos_vendidos}
                       </td>
                       <td className="px-5 py-3 text-right">
+                        <div className="inline-flex items-center justify-end gap-2">
+                        {s.estado === "activo" || s.estado === "pausado" ? (
+                          <button
+                            type="button"
+                            onClick={() => void cambiarEstado(s, "cerrado")}
+                            disabled={cambiandoId === s.id}
+                            className="inline-flex items-center rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-600 shadow-sm transition-colors hover:border-rose-300 hover:bg-rose-50 disabled:opacity-60"
+                          >
+                            {cambiandoId === s.id ? "Deteniendo…" : "Detener"}
+                          </button>
+                        ) : s.estado === "cerrado" ? (
+                          <button
+                            type="button"
+                            onClick={() => void cambiarEstado(s, "activo")}
+                            disabled={cambiandoId === s.id}
+                            className="inline-flex items-center rounded-xl border border-emerald-200 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-700 shadow-sm transition-colors hover:border-emerald-300 hover:bg-emerald-50 disabled:opacity-60"
+                          >
+                            {cambiandoId === s.id ? "Reabriendo…" : "Reabrir"}
+                          </button>
+                        ) : null}
                         <Link
                           href={`/sorteos/${s.id}/editar`}
                           className="inline-flex items-center rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:border-[#4FAEB2]/60 hover:bg-[#4FAEB2]/5 hover:text-[#3F8E91]"
                         >
                           Editar
                         </Link>
+                        </div>
                       </td>
                     </tr>
                   );

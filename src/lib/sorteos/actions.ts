@@ -146,6 +146,21 @@ export async function updateSorteo(id: string, input: SorteoInput): Promise<Sort
   return mapSorteo(json.data);
 }
 
+/** Cambia solo el estado del sorteo (botones Detener / Reabrir de la lista). */
+export async function cambiarEstadoSorteo(id: string, estado: "activo" | "cerrado"): Promise<Sorteo> {
+  const res = await fetchWithSupabaseSession(`/api/sorteos/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ estado }),
+  });
+  const json = (await res.json()) as { success?: boolean; data?: Record<string, unknown>; error?: string };
+  if (!res.ok) {
+    throw new Error(json.error || `${res.status}`);
+  }
+  if (!json.success || !json.data) throw new Error("No se pudo cambiar el estado del sorteo.");
+  return mapSorteo(json.data);
+}
+
 export async function getSorteoConversaciones(): Promise<SorteoConversacion[]> {
   const supabase = await getBrowserSupabaseForEmpresaData();
   const { data, error } = await supabase
