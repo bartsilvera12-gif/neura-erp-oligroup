@@ -177,7 +177,10 @@ export async function validateReceiptAmountAgainstFlow(
   // seguro que el OCR agarró otra cosa (nro de cuenta, una referencia larga, un
   // importe partido) y marcar "monto no coincide" sería un FALSO POSITIVO sobre una
   // orden legítima. En ese caso se omite la validación de monto (no se traba).
-  const ocrPlausible = ocrGs >= 5000 && ocrGs <= 1_500_000 && ocrGs % 1000 === 0;
+  // Mínimo 1.000: un monto redondo chico (ej. 3.000 con combo de 30.000) es un pago
+  // real por menos de lo esperado y va a revisión. Valores como "2026" (año) o
+  // 4451 / 4710 no son múltiplos de 1.000, así que siguen omitiéndose.
+  const ocrPlausible = ocrGs >= 1000 && ocrGs <= 1_500_000 && ocrGs % 1000 === 0;
   if (!ocrPlausible) {
     return {
       apply: false,
