@@ -126,6 +126,39 @@ export async function GET(request: NextRequest) {
       .filter((s) => s.length > 0)
       .sort();
 
+    /**
+     * ¿Ya se normalizó? Si después del último rechazo salió bien un mensaje de los que Meta
+     * cobra (cualquier categoría salvo `referral_conversion`, que es gratis y sigue saliendo
+     * aunque el pago esté bloqueado), el pago ya está resuelto: no tiene sentido seguir
+     * mostrando el cartel hasta que venzan las 24 h.
+     */
+    const ultimoFallo = fechas[fechas.length - 1];
+    if (ultimoFallo) {
+      const okDespues = await sb
+        .from("chat_messages")
+        .select("created_at")
+        .eq("empresa_id", empresaId)
+        .eq("from_me", true)
+        .gt("created_at", ultimoFallo)
+        .in("raw_payload->neura_meta_status->>status", ["delivered", "read"])
+        .neq("raw_payload->neura_meta_status->>pricing_category", "referral_conversion")
+        .limit(1);
+      if (!okDespues.error && (okDespues.data ?? []).length > 0) {
+        return NextResponse.json(
+          successResponse({
+            activo: false,
+            ...(debug
+              ? {
+                  motivo: "normalizado",
+                  ultimo_fallo: ultimoFallo,
+                  primer_envio_ok_despues: (okDespues.data?.[0] as { created_at?: string })?.created_at ?? null,
+                }
+              : {}),
+          })
+        );
+      }
+    }
+
     return NextResponse.json(
       successResponse({
         activo: true,
