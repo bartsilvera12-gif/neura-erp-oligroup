@@ -173,7 +173,7 @@ export default async function SorteoCuponesPage({
             <input
               name="q"
               defaultValue={q ?? ""}
-              placeholder="Nombre, doc, teléfono…"
+              placeholder="Nombre, doc, teléfono, orden, boleta…"
               className="w-[220px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm transition-colors placeholder:text-slate-400 hover:border-[#4FAEB2]/60 focus:border-[#4FAEB2] focus:outline-none focus:ring-2 focus:ring-[#4FAEB2]/20"
             />
           </label>

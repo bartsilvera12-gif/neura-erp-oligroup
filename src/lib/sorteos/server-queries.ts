@@ -166,7 +166,8 @@ function buildEntradaWhereParts(
   empresaId: string,
   p: NormalizedListParams,
   startParamIndex: number,
-  tableAlias?: string
+  tableAlias?: string,
+  cuponesTable?: string
 ): { sql: string; params: unknown[]; nextIdx: number } {
   const a = tableAlias ? `${tableAlias}.` : "";
   const conds: string[] = [`${a}empresa_id = $${startParamIndex}::uuid`];
@@ -180,11 +181,19 @@ function buildEntradaWhereParts(
   }
   if (p.q && p.q.length > 0) {
     const term = `%${p.q.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")}%`;
+    const porCupon = cuponesTable
+      ? `
+        OR EXISTS (
+          SELECT 1 FROM ${cuponesTable} cq
+          WHERE cq.entrada_id = ${a}id AND cq.empresa_id = ${a}empresa_id
+            AND cq.numero_cupon ILIKE $${i} ESCAPE '\\'
+        )`
+      : "";
     conds.push(
       `(${a}nombre_participante ILIKE $${i} ESCAPE '\\'
         OR COALESCE(${a}documento::text, '') ILIKE $${i} ESCAPE '\\'
         OR ${a}whatsapp_numero ILIKE $${i} ESCAPE '\\'
-        OR CAST(${a}numero_orden AS text) ILIKE $${i} ESCAPE '\\')`
+        OR CAST(${a}numero_orden AS text) ILIKE $${i} ESCAPE '\\'${porCupon})`
     );
     params.push(term);
     i++;
@@ -295,7 +304,7 @@ async function fetchSorteoCuponesOrdenesPgDirect(
   const tCup = quoteSchemaTable(sch, "sorteo_cupones");
   const tSort = quoteSchemaTable(sch, "sorteos");
 
-  const { sql: whereSe, params: baseParams } = buildEntradaWhereParts(empresaId, listParams, 1, "se");
+  const { sql: whereSe, params: baseParams } = buildEntradaWhereParts(empresaId, listParams, 1, "se", tCup);
   const existsCupon = `EXISTS (
     SELECT 1 FROM ${tCup} c
     WHERE c.entrada_id = se.id AND c.empresa_id = se.empresa_id
@@ -558,7 +567,23 @@ async function fetchSorteoCuponesOrdenesPostgrest(
   if (listParams.estadoPago) qb = qb.eq("estado_pago", listParams.estadoPago);
   if (listParams.q && listParams.q.length > 0) {
     const t = `%${listParams.q}%`;
-    qb = qb.or(`nombre_participante.ilike.${t},documento.ilike.${t},whatsapp_numero.ilike.${t}`);
+    const { data: cupMatch } = await sb
+      .from("sorteo_cupones")
+      .select("entrada_id")
+      .eq("empresa_id", empresaId)
+      .ilike("numero_cupon", t)
+      .limit(200);
+    const idsCupon = [
+      ...new Set(
+        ((cupMatch ?? []) as { entrada_id: string | null }[])
+          .map((c) => c.entrada_id)
+          .filter((x): x is string => Boolean(x))
+      ),
+    ];
+    const porCupon = idsCupon.length > 0 ? `,id.in.(${idsCupon.join(",")})` : "";
+    qb = qb.or(
+      `nombre_participante.ilike.${t},documento.ilike.${t},whatsapp_numero.ilike.${t}${porCupon}`
+    );
   }
 
   const { data: entradasRaw, error: e1, count } = await qb
