@@ -370,6 +370,8 @@ export default function FacturacionPage() {
         </div>
       )}
 
+      <DesgloseIva />
+
       <div className="flex gap-2 border-b border-slate-200">
         {(
           [
@@ -498,8 +500,6 @@ export default function FacturacionPage() {
         </div>
       </div>
       )}
-
-      <DesgloseIva />
 
       {/* Historial de facturas */}
       {vista === "historial" && (
