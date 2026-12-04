@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import ExportExcelButton from "@/components/ui/ExportExcelButton";
 import { fetchWithSupabaseSession } from "@/lib/api/fetch-with-supabase-session";
 
 type VentaFacturable = {
@@ -40,6 +41,173 @@ function fechaCorta(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "—" : d.toLocaleDateString("es-PY");
+}
+
+type DesgloseRow = {
+  numero_factura: string;
+  fecha: string;
+  cliente: string;
+  ruc: string;
+  total_factura: number;
+  base_10: number;
+  iva_10: number;
+  base_5: number;
+  iva_5: number;
+  exenta: number;
+  total_iva: number;
+};
+
+function DesgloseIva() {
+  const [desde, setDesde] = useState("");
+  const [hasta, setHasta] = useState("");
+  const [rows, setRows] = useState<DesgloseRow[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const qs = useMemo(() => {
+    const p = new URLSearchParams();
+    if (desde) p.set("desde", desde);
+    if (hasta) p.set("hasta", hasta);
+    return p;
+  }, [desde, hasta]);
+
+  const consultar = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetchWithSupabaseSession(`/api/facturas/desglose-iva?${qs.toString()}`, { cache: "no-store" });
+      const json = (await res.json().catch(() => ({}))) as { success?: boolean; data?: DesgloseRow[]; error?: string };
+      if (!res.ok || !json.success) throw new Error(json.error || "No se pudo cargar el desglose.");
+      setRows(Array.isArray(json.data) ? json.data : []);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Error de red");
+    } finally {
+      setBusy(false);
+    }
+  }, [qs]);
+
+  const exportUrl = useMemo(() => {
+    const p = new URLSearchParams(qs);
+    p.set("formato", "xlsx");
+    return `/api/facturas/desglose-iva?${p.toString()}`;
+  }, [qs]);
+
+  const tot = useMemo(() => {
+    const t = { total: 0, b10: 0, i10: 0, b5: 0, i5: 0, ex: 0, iva: 0 };
+    for (const r of rows ?? []) {
+      t.total += r.total_factura;
+      t.b10 += r.base_10;
+      t.i10 += r.iva_10;
+      t.b5 += r.base_5;
+      t.i5 += r.iva_5;
+      t.ex += r.exenta;
+      t.iva += r.total_iva;
+    }
+    return t;
+  }, [rows]);
+
+  const num = (n: number) => new Intl.NumberFormat("es-PY").format(Math.round(n));
+
+  return (
+    <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
+      <div className="px-5 py-4 border-b border-slate-100">
+        <h2 className="text-sm font-bold text-slate-700 uppercase tracking-wide">Desglose de IVA por factura</h2>
+        <p className="text-xs text-slate-500 mt-0.5">
+          Reporte para el contador, con los datos de las facturas ya emitidas (no incluye anuladas). Solo consulta: no modifica facturas.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-end gap-3 px-5 py-3 border-b border-slate-100">
+        <label className="text-xs font-medium text-slate-600 flex flex-col gap-1">
+          Desde
+          <input
+            type="date"
+            value={desde}
+            onChange={(e) => setDesde(e.target.value)}
+            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm"
+          />
+        </label>
+        <label className="text-xs font-medium text-slate-600 flex flex-col gap-1">
+          Hasta
+          <input
+            type="date"
+            value={hasta}
+            onChange={(e) => setHasta(e.target.value)}
+            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm"
+          />
+        </label>
+        <button
+          type="button"
+          onClick={() => void consultar()}
+          disabled={busy}
+          className="rounded-lg bg-[#4FAEB2] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[#3F8E91] disabled:opacity-50"
+        >
+          {busy ? "Consultando…" : "Ver desglose"}
+        </button>
+        <ExportExcelButton url={exportUrl} label="Descargar Excel" />
+      </div>
+      {error ? <div className="px-5 py-3 text-sm text-red-700">{error}</div> : null}
+      {rows ? (
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left font-semibold uppercase tracking-wide text-slate-500 border-b border-slate-100">
+                <th className="px-3 py-2">Factura</th>
+                <th className="px-3 py-2">Fecha</th>
+                <th className="px-3 py-2">Cliente</th>
+                <th className="px-3 py-2">RUC / CI</th>
+                <th className="px-3 py-2 text-right">Total</th>
+                <th className="px-3 py-2 text-right">Base 10%</th>
+                <th className="px-3 py-2 text-right">IVA 10%</th>
+                <th className="px-3 py-2 text-right">Base 5%</th>
+                <th className="px-3 py-2 text-right">IVA 5%</th>
+                <th className="px-3 py-2 text-right">Exenta</th>
+                <th className="px-3 py-2 text-right">Total IVA</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.length === 0 ? (
+                <tr>
+                  <td colSpan={11} className="px-4 py-6 text-center text-slate-500">
+                    No hay facturas en ese período.
+                  </td>
+                </tr>
+              ) : (
+                <>
+                  {rows.map((r) => (
+                    <tr key={r.numero_factura} className="border-b border-slate-50">
+                      <td className="px-3 py-2 font-mono">{r.numero_factura}</td>
+                      <td className="px-3 py-2">{r.fecha}</td>
+                      <td className="px-3 py-2">{r.cliente || "—"}</td>
+                      <td className="px-3 py-2 font-mono">{r.ruc || "—"}</td>
+                      <td className="px-3 py-2 text-right">{num(r.total_factura)}</td>
+                      <td className="px-3 py-2 text-right">{num(r.base_10)}</td>
+                      <td className="px-3 py-2 text-right">{num(r.iva_10)}</td>
+                      <td className="px-3 py-2 text-right">{num(r.base_5)}</td>
+                      <td className="px-3 py-2 text-right">{num(r.iva_5)}</td>
+                      <td className="px-3 py-2 text-right">{num(r.exenta)}</td>
+                      <td className="px-3 py-2 text-right">{num(r.total_iva)}</td>
+                    </tr>
+                  ))}
+                  <tr className="font-bold bg-slate-50">
+                    <td className="px-3 py-2" colSpan={4}>
+                      Totales ({rows.length} facturas)
+                    </td>
+                    <td className="px-3 py-2 text-right">{num(tot.total)}</td>
+                    <td className="px-3 py-2 text-right">{num(tot.b10)}</td>
+                    <td className="px-3 py-2 text-right">{num(tot.i10)}</td>
+                    <td className="px-3 py-2 text-right">{num(tot.b5)}</td>
+                    <td className="px-3 py-2 text-right">{num(tot.i5)}</td>
+                    <td className="px-3 py-2 text-right">{num(tot.ex)}</td>
+                    <td className="px-3 py-2 text-right">{num(tot.iva)}</td>
+                  </tr>
+                </>
+              )}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 export default function FacturacionPage() {
@@ -281,6 +449,8 @@ export default function FacturacionPage() {
           </table>
         </div>
       </div>
+
+      <DesgloseIva />
 
       {/* Historial de facturas */}
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
