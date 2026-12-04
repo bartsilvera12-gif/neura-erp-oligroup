@@ -293,6 +293,36 @@ export default function SorteoCuponManualForm({
     []
   );
 
+  /** Al salir del campo Cédula: si ya compró antes, completa nombre, apellido, teléfono y ciudad (editables). */
+  const [cedulaMsg, setCedulaMsg] = useState<string | null>(null);
+  async function buscarPorCedula() {
+    const ced = form.cedula.trim();
+    setCedulaMsg(null);
+    if (ced.length < 3) return;
+    try {
+      const res = await fetchWithSupabaseSession(
+        `/api/sorteos/manual-cliente?cedula=${encodeURIComponent(ced)}`,
+        { cache: "no-store" }
+      );
+      const json = (await res.json()) as {
+        success?: boolean;
+        data?: { nombre?: string; apellido?: string; telefono?: string; ciudad?: string } | null;
+      };
+      const d = json?.data;
+      if (!res.ok || !json.success || !d) return;
+      setForm((p) => (p.cedula.trim() !== ced ? p : {
+        ...p,
+        nombre: d.nombre || p.nombre,
+        apellido: d.apellido || p.apellido,
+        telefono: d.telefono || p.telefono,
+        ciudad: d.ciudad || p.ciudad,
+      }));
+      setCedulaMsg("Cliente encontrado: datos completados. Podés editarlos antes de guardar.");
+    } catch {
+      /* sin autocompletar: carga manual normal */
+    }
+  }
+
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setSubmitErr(null);
@@ -548,9 +578,20 @@ export default function SorteoCuponManualForm({
         <input
           name="cedula"
           value={form.cedula}
-          onChange={onField}
+          onChange={(e) => {
+            setCedulaMsg(null);
+            onField(e);
+          }}
+          onBlur={() => void buscarPorCedula()}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              void buscarPorCedula();
+            }
+          }}
           className="border border-slate-300 rounded px-3 py-2.5 text-base font-mono sm:px-2 sm:py-2 sm:text-sm"
         />
+        {cedulaMsg ? <span className="text-[11px] text-emerald-700">{cedulaMsg}</span> : null}
       </label>
 
       <label className="flex flex-col gap-1 text-xs text-slate-600">
