@@ -99,6 +99,8 @@ export type ProcessInteractiveReplyParams = {
   empresaId: string;
   metaButtonId: string;
   rawPayload: Record<string, unknown>;
+  /** Opción ya resuelta (cantidad escrita a mano): evita buscarla por id de botón. */
+  overrideOption?: FlowOption;
 };
 
 export type AdvanceConversationParams = {
@@ -2348,7 +2350,9 @@ export function createFlowEngine(ctx: FlowEngineContext) {
     }
 
     const options = await getNodeOptions(currentNode.id);
-    const selected = resolveSelectedFlowOption(options, params.metaButtonId, params.rawPayload);
+    const selected =
+      params.overrideOption ??
+      resolveSelectedFlowOption(options, params.metaButtonId, params.rawPayload);
     if (!selected) {
       await insertFlowEvent({
         empresaId: state.empresa_id,
@@ -3576,6 +3580,79 @@ export function createFlowEngine(ctx: FlowEngineContext) {
      * preguntar.
      */
     if (currentNode.node_type === "buttons" || currentNode.node_type === "list") {
+      /**
+       * Cantidad escrita (ej. "5", "10 boletas") en el nodo de compra de un sorteo:
+       * si coincide con una promo/opción, se usa esa; si no, cantidad × precio por boleta.
+       * Solo aplica a nodos cuyas opciones llevan `cantidad` en su payload.
+       */
+      const qtyMatch = textValue.match(/^(\d{1,5})(?:\s*(?:boletas?|boletos?|numeros?|números?))?$/i);
+      if (qtyMatch) {
+        const typedQty = Number(qtyMatch[1]);
+        const nodeOpts = await getNodeOptions(currentNode.id);
+        const optQty = (o: FlowOption): number | null => {
+          const pl = o.option_payload;
+          if (!pl || typeof pl !== "object" || Array.isArray(pl)) return null;
+          const n = Number((pl as Record<string, unknown>).cantidad);
+          return Number.isFinite(n) && n > 0 ? Math.trunc(n) : null;
+        };
+        const purchaseNode = nodeOpts.some((o) => optQty(o) != null);
+        const sorteoIdQty = purchaseNode
+          ? await getSorteoIdForChatFlow(supabase, state.empresa_id, state.flow_code as string)
+          : null;
+        if (purchaseNode && sorteoIdQty && typedQty >= 1) {
+          const visibles = nodeOpts.filter((o) => isPromoVisibleNow(o.option_payload));
+          const exact = visibles.find((o) => optQty(o) === typedQty);
+          let chosen: FlowOption | null = exact ?? null;
+          if (!chosen) {
+            const { data: sorteoRow } = await supabase
+              .from("sorteos")
+              .select("precio_por_boleto")
+              .eq("id", sorteoIdQty)
+              .maybeSingle();
+            const unit = Number((sorteoRow as { precio_por_boleto?: number } | null)?.precio_por_boleto);
+            const template = nodeOpts.find((o) => o.next_node_code);
+            if (Number.isFinite(unit) && unit > 0 && template) {
+              const total = Math.round(typedQty * unit);
+              const totalTxt = total.toLocaleString("es-PY");
+              chosen = {
+                ...template,
+                id: template.id,
+                label: `${typedQty} boletas ${totalTxt}`,
+                option_value: `cantidad_libre_${typedQty}`,
+                option_payload: {
+                  monto: total,
+                  cantidad: typedQty,
+                  producto: "boletas",
+                  monto_compra: total,
+                  opcion_label: `${typedQty} boletas Gs. ${totalTxt}`,
+                  precio_fuente: "lista",
+                  monto_promocional: total,
+                  sorteo_monto_opcion: total,
+                },
+              };
+            }
+          }
+          if (chosen) {
+            await insertFlowEvent({
+              empresaId: state.empresa_id,
+              conversationId: state.id,
+              flowCode: state.flow_code,
+              nodeCode: currentNode.node_code,
+              flowSessionId: state.active_flow_session_id,
+              eventType: "quantity_typed",
+              payload: { cantidad: typedQty, promo_exacta: Boolean(exact) },
+            });
+            return processInteractiveReply({
+              conversationId: params.conversationId,
+              empresaId: params.empresaId,
+              metaButtonId: chosen.meta_button_id || chosen.option_value,
+              rawPayload: params.rawPayload,
+              overrideOption: chosen,
+            });
+          }
+        }
+      }
+
       const yaAvisado = await choiceReminderSentRecently(state.id, currentNode.node_code);
       if (yaAvisado) {
         console.info("[flow-runtime]", "choice_reminder_suppressed", {
