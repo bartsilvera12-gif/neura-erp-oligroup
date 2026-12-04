@@ -219,6 +219,8 @@ export default function FacturacionPage() {
   const [loading, setLoading] = useState(true);
   const [facturando, setFacturando] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [errFacturas, setErrFacturas] = useState<string | null>(null);
+  const [vista, setVista] = useState<"pendientes" | "historial">("pendientes");
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const load = useCallback(async () => {
@@ -234,6 +236,7 @@ export default function FacturacionPage() {
       if (!rv.ok || !jv.success) throw new Error(jv.error || "No se pudieron cargar las ventas.");
       setVentas(Array.isArray(jv.data) ? jv.data : []);
       setFacturas(rf.ok && jf.success && Array.isArray(jf.data) ? jf.data : []);
+      setErrFacturas(rf.ok && jf.success ? null : jf.error || "No se pudo cargar el historial de facturas.");
       setSel(new Set());
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Error de red");
@@ -345,7 +348,30 @@ export default function FacturacionPage() {
         </div>
       )}
 
+      <div className="flex gap-2 border-b border-slate-200">
+        {(
+          [
+            { k: "pendientes", label: "Ventas sin facturar" },
+            { k: "historial", label: `Historial de facturas (${facturas.length})` },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.k}
+            type="button"
+            onClick={() => setVista(t.k)}
+            className={`px-4 py-2 text-sm font-semibold border-b-2 -mb-px ${
+              vista === t.k
+                ? "border-[#4FAEB2] text-[#3F8E91]"
+                : "border-transparent text-slate-500 hover:text-slate-700"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
       {/* Ventas facturables */}
+      {vista === "pendientes" && (
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 border-b border-slate-100">
           <div>
@@ -449,10 +475,12 @@ export default function FacturacionPage() {
           </table>
         </div>
       </div>
+      )}
 
-      <DesgloseIva />
+      {vista === "pendientes" && <DesgloseIva />}
 
       {/* Historial de facturas */}
+      {vista === "historial" && (
       <div className="bg-white rounded-xl border border-slate-200 shadow-sm">
         <div className="px-5 py-4 border-b border-slate-100">
           <h2 className="text-sm font-bold text-slate-700 uppercase tracking-wide">Historial de facturas</h2>
@@ -460,6 +488,7 @@ export default function FacturacionPage() {
             Abrí cada factura para enviarla a la SET, ver su estado SIFEN y descargar el documento.
           </p>
         </div>
+        {errFacturas ? <div className="px-5 py-3 text-sm text-red-700">{errFacturas}</div> : null}
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
@@ -504,6 +533,7 @@ export default function FacturacionPage() {
           </table>
         </div>
       </div>
+      )}
     </div>
   );
 }
