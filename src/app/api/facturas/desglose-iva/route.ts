@@ -131,8 +131,11 @@ export async function GET(request: NextRequest) {
       const periodo = `${desde ? fechaFmt(desde) : "inicio"} al ${hasta ? fechaFmt(hasta) : "hoy"}`;
       let page = pdf.addPage([W, H]);
       let y = H - M;
+      const totalPeriodo = data.reduce((a, r) => a + r.total_factura, 0);
       const header = () => {
         page.drawText(`Historial de facturas emitidas - ${periodo}`, { x: M, y, size: 13, font: bold });
+        const resumen = `TOTAL GENERAL: Gs. ${fmt(totalPeriodo)} (${data.length} facturas)`;
+        page.drawText(resumen, { x: W - M - bold.widthOfTextAtSize(resumen, 9), y: y + 2, size: 9, font: bold });
         y -= 22;
         cols.forEach((c) => txt(page, c.t, c, y, bold, 7));
         y -= 4;
