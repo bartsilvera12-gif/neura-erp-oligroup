@@ -92,6 +92,12 @@ function DesgloseIva() {
     return `/api/facturas/desglose-iva?${p.toString()}`;
   }, [qs]);
 
+  const pdfUrl = useMemo(() => {
+    const p = new URLSearchParams(qs);
+    p.set("formato", "pdf");
+    return `/api/facturas/desglose-iva?${p.toString()}`;
+  }, [qs]);
+
   const tot = useMemo(() => {
     const t = { total: 0, b10: 0, i10: 0, b5: 0, i5: 0, ex: 0, iva: 0 };
     for (const r of rows ?? []) {
@@ -144,6 +150,7 @@ function DesgloseIva() {
           {busy ? "Consultando…" : "Ver desglose"}
         </button>
         <ExportExcelButton url={exportUrl} label="Descargar Excel" />
+        <ExportExcelButton url={pdfUrl} label="Descargar PDF" />
       </div>
       {error ? <div className="px-5 py-3 text-sm text-red-700">{error}</div> : null}
       {rows ? (
