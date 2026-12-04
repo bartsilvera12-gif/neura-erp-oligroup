@@ -328,6 +328,48 @@ export default function SorteosListClient({ ventasKpis: ventasKpisInitial }: { v
         />
       </div>
 
+      {ventasKpis.resumenSorteo ? (
+        <div className="space-y-2">
+          <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-600">
+            Resumen de cierre
+            {ventasKpis.sorteoActivoNombre ? ` · ${ventasKpis.sorteoActivoNombre}` : ""}
+          </h2>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <KpiCard
+              label="Boletas emitidas"
+              value={ventasKpis.resumenSorteo.boletasEmitidas.toLocaleString("es-PY")}
+              sub="Total de números entregados"
+              icon={<IconTicket />}
+            />
+            <KpiCard
+              label="Boletas precio normal"
+              value={ventasKpis.resumenSorteo.boletasNormales.toLocaleString("es-PY")}
+              sub={`Cobradas a ${formatGs(ventasKpis.resumenSorteo.precioNormal)} o más`}
+              icon={<IconTicket />}
+            />
+            <KpiCard
+              label="Boletas promocionales"
+              value={ventasKpis.resumenSorteo.boletasPromocionales.toLocaleString("es-PY")}
+              sub={`${ventasKpis.resumenSorteo.operacionesPromocionales.toLocaleString("es-PY")} operaciones con promoción`}
+              icon={<IconTicket />}
+            />
+            <KpiCard
+              label="Monto real recaudado"
+              value={formatGs(ventasKpis.resumenSorteo.montoRecaudado)}
+              sub="Suma de órdenes confirmadas"
+              icon={<IconCoins />}
+              accent="featured"
+            />
+            <KpiCard
+              label="Total de operaciones"
+              value={ventasKpis.resumenSorteo.operaciones.toLocaleString("es-PY")}
+              sub="Órdenes confirmadas"
+              icon={<IconWallet />}
+            />
+          </div>
+        </div>
+      ) : null}
+
       {/* Tabla */}
       <div className="overflow-hidden rounded-2xl border border-[#4FAEB2]/45 bg-white shadow-sm">
         <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-3">

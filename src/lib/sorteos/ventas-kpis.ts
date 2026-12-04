@@ -29,6 +29,24 @@ export type SorteosVentasKpis = {
   montoSorteo: number;
   /** Nombre del sorteo activo cuyos números se muestran (puede ser null si no hay activo). */
   sorteoActivoNombre: string | null;
+  /** Resumen de cierre del sorteo activo (solo órdenes confirmadas). */
+  resumenSorteo?: SorteoResumenCierre;
+};
+
+/**
+ * Resumen de cierre. Solo órdenes `confirmado`.
+ * Una orden es "promocional" si lo cobrado es menor a cantidad × precio normal del sorteo
+ * (boletas bonificadas); todas sus boletas cuentan como promocionales. El monto es la suma real
+ * de `monto_total` de las órdenes, no cantidad × precio.
+ */
+export type SorteoResumenCierre = {
+  boletasEmitidas: number;
+  boletasNormales: number;
+  boletasPromocionales: number;
+  montoRecaudado: number;
+  operaciones: number;
+  operacionesPromocionales: number;
+  precioNormal: number;
 };
 
 const LOG_ERR = "[sorteos][dashboard-summary][error]";
@@ -256,6 +274,42 @@ async function fetchKpiSorteoAcumuladoFromPg(
   return { boletos: Number(bRow?.boletos) || 0, monto: Number(mRow?.monto) || 0 };
 }
 
+async function fetchResumenCierreFromPg(
+  pool: Pool,
+  schema: string,
+  empresaId: string,
+  sorteoId: string
+): Promise<SorteoResumenCierre> {
+  const sch = assertAllowedChatDataSchema(schema);
+  const tent = quoteSchemaTable(sch, "sorteo_entradas");
+  const tsor = quoteSchemaTable(sch, "sorteos");
+  const r = await pool.query(
+    `SELECT COALESCE(SUM(e.cantidad_boletos), 0) AS emitidas,
+            COALESCE(SUM(e.cantidad_boletos) FILTER (WHERE e.monto_total >= e.cantidad_boletos * s.precio_por_boleto), 0) AS normales,
+            COALESCE(SUM(e.cantidad_boletos) FILTER (WHERE e.monto_total < e.cantidad_boletos * s.precio_por_boleto), 0) AS promo,
+            COALESCE(SUM(e.monto_total), 0) AS monto,
+            COUNT(*) AS operaciones,
+            COUNT(*) FILTER (WHERE e.monto_total < e.cantidad_boletos * s.precio_por_boleto) AS ops_promo,
+            MAX(s.precio_por_boleto) AS precio
+       FROM ${tent} e
+       INNER JOIN ${tsor} s ON s.id = e.sorteo_id
+      WHERE e.empresa_id = $1::uuid
+        AND e.sorteo_id = $2::uuid
+        AND e.estado_pago = 'confirmado'`,
+    [empresaId, sorteoId]
+  );
+  const row = (r.rows?.[0] ?? {}) as Record<string, string | number | null>;
+  return {
+    boletasEmitidas: Number(row.emitidas) || 0,
+    boletasNormales: Number(row.normales) || 0,
+    boletasPromocionales: Number(row.promo) || 0,
+    montoRecaudado: Number(row.monto) || 0,
+    operaciones: Number(row.operaciones) || 0,
+    operacionesPromocionales: Number(row.ops_promo) || 0,
+    precioNormal: Number(row.precio) || 0,
+  };
+}
+
 export async function getSorteosVentasKpis(): Promise<SorteosVentasKpis> {
   const empty: SorteosVentasKpis = {
     boletosHoy: 0,
@@ -287,7 +341,7 @@ export async function getSorteosVentasKpis(): Promise<SorteosVentasKpis> {
         // Sin sorteo activo/pausado: cards en cero pero sin error.
         return empty;
       }
-      const [d, acum] = await Promise.all([
+      const [d, acum, resumenSorteo] = await Promise.all([
         fetchKpiWindowFromPg(pool, schema, empresaId, day.start, day.end),
         fetchKpiSorteoAcumuladoFromPg(
           pool,
@@ -296,6 +350,7 @@ export async function getSorteosVentasKpis(): Promise<SorteosVentasKpis> {
           sorteoActivo.id,
           sorteoActivo.createdAtIso
         ),
+        fetchResumenCierreFromPg(pool, schema, empresaId, sorteoActivo.id),
       ]);
       const out: SorteosVentasKpis = {
         boletosHoy: d.boletos,
@@ -303,6 +358,7 @@ export async function getSorteosVentasKpis(): Promise<SorteosVentasKpis> {
         boletosSorteo: acum.boletos,
         montoSorteo: acum.monto,
         sorteoActivoNombre: sorteoActivo.nombre || null,
+        resumenSorteo,
       };
       void logDashboardDebug(pool, schema, empresaId, day, month, "pg", out);
       return out;
