@@ -124,6 +124,21 @@ function DesgloseIva() {
       </div>
       <div className="flex flex-wrap items-end gap-3 px-5 py-3 border-b border-slate-100">
         <label className="text-xs font-medium text-slate-600 flex flex-col gap-1">
+          Mes completo
+          <input
+            type="month"
+            onChange={(e) => {
+              const m = e.target.value;
+              if (!/^\d{4}-\d{2}$/.test(m)) return;
+              const [y, mo] = m.split("-").map(Number);
+              const last = new Date(y, mo, 0).getDate();
+              setDesde(`${m}-01`);
+              setHasta(`${m}-${String(last).padStart(2, "0")}`);
+            }}
+            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-sm"
+          />
+        </label>
+        <label className="text-xs font-medium text-slate-600 flex flex-col gap-1">
           Desde
           <input
             type="date"
@@ -484,7 +499,7 @@ export default function FacturacionPage() {
       </div>
       )}
 
-      {vista === "pendientes" && <DesgloseIva />}
+      <DesgloseIva />
 
       {/* Historial de facturas */}
       {vista === "historial" && (

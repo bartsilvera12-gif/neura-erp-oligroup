@@ -66,7 +66,7 @@ export async function POST(request: NextRequest) {
         // 1) Cargar la venta y validar
         const { data: entrada, error: entErr } = await supabase
           .from("sorteo_entradas")
-          .select("id, empresa_id, cliente_id, nombre_participante, numero_orden, monto_total, estado_pago, factura_id")
+          .select("id, empresa_id, cliente_id, nombre_participante, numero_orden, monto_total, estado_pago, factura_id, created_at")
           .eq("id", entradaId)
           .eq("empresa_id", empresaId)
           .maybeSingle();
@@ -85,6 +85,7 @@ export async function POST(request: NextRequest) {
           monto_total: number | null;
           estado_pago: string | null;
           factura_id: string | null;
+          created_at: string | null;
         };
         if (e.factura_id) {
           results.push({ entrada_id: entradaId, ok: false, error: "Esta venta ya fue facturada." });
@@ -105,7 +106,14 @@ export async function POST(request: NextRequest) {
           continue;
         }
 
-        // 2) Crear la factura comercial
+        // 2) Crear la factura comercial (con la fecha de la venta, en hora de Paraguay)
+        let fechaVenta = hoy;
+        if (e.created_at) {
+          const d = new Date(e.created_at);
+          if (!Number.isNaN(d.getTime())) {
+            fechaVenta = d.toLocaleDateString("en-CA", { timeZone: "America/Asuncion" });
+          }
+        }
         const numeroFactura = await obtenerSiguienteNumeroFacturaEmpresa(supabase, empresaId);
         const { data: factura, error: facErr } = await supabase
           .from("facturas")
@@ -114,8 +122,8 @@ export async function POST(request: NextRequest) {
               empresa_id: empresaId,
               cliente_id: clienteId,
               numero_factura: numeroFactura,
-              fecha: hoy,
-              fecha_vencimiento: hoy,
+              fecha: fechaVenta,
+              fecha_vencimiento: fechaVenta,
               monto,
               saldo: monto,
               estado: "Pendiente",
