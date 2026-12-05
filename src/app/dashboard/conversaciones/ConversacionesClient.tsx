@@ -3458,9 +3458,24 @@ export function ConversacionesClient({
                                   className="max-h-52 rounded-lg border border-white/30 bg-white object-contain"
                                 />
                               </button>
-                              {m.content && m.content !== "[imagen]" ? (
-                                <p className="whitespace-pre-wrap break-words text-sm opacity-95">{m.content}</p>
-                              ) : null}
+                              {(() => {
+                                const realCaption = (m.content ?? "")
+                                  .split(/\r?\n/)
+                                  .map((l) => l.trim())
+                                  .filter(
+                                    (l) =>
+                                      l &&
+                                      l !== "[imagen]" &&
+                                      !/^https?:\/\//i.test(l) &&
+                                      !/^Imagen enviada:?$/i.test(l),
+                                  )
+                                  .map((l) => l.replace(/^Imagen enviada:?\s*/i, ""))
+                                  .filter(Boolean)
+                                  .join("\n");
+                                return realCaption ? (
+                                  <p className="whitespace-pre-wrap break-words text-sm opacity-95">{realCaption}</p>
+                                ) : null;
+                              })()}
                             </div>
                           ) : m.message_type === "audio" ? (
                             <div className="space-y-2">
