@@ -426,6 +426,17 @@ export async function maybeGenerateAndSendSorteoTicketDelivery(
         `${empresaId}/${sorteoId}/logo.webp`
       );
     }
+    if (!logoDl) {
+      // Sorteos nuevos (ej. Toyota Wish): el logo está en la config (misma ruta que el sorteo anterior).
+      const cfgLogoPath = config.logo_storage_path?.trim();
+      if (cfgLogoPath) {
+        logoDl = await downloadAssetIfExists(
+          supabase,
+          config.logo_storage_bucket?.trim() || SORTEO_TICKET_ASSETS_BUCKET,
+          cfgLogoPath
+        );
+      }
+    }
     const bgDl = await downloadAssetIfExists(supabase, SORTEO_TICKET_ASSETS_BUCKET, bgPath);
 
     let templateDl: { bytes: Buffer; mime: string } | null = null;

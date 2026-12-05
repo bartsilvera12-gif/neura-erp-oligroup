@@ -3599,6 +3599,34 @@ export function createFlowEngine(ctx: FlowEngineContext) {
         const sorteoIdQty = purchaseNode
           ? await getSorteoIdForChatFlow(supabase, state.empresa_id, state.flow_code as string)
           : null;
+        // Compra mínima configurable: `cantidad_minima` en el payload de las opciones del nodo.
+        const minQty = nodeOpts.reduce((acc, o) => {
+          const pl = o.option_payload;
+          if (!pl || typeof pl !== "object" || Array.isArray(pl)) return acc;
+          const m = Number((pl as Record<string, unknown>).cantidad_minima);
+          return Number.isFinite(m) && m > acc ? Math.trunc(m) : acc;
+        }, 0);
+        if (purchaseNode && sorteoIdQty && minQty > 1 && typedQty < minQty) {
+          const minOpt = nodeOpts.find((o) => optQty(o) === minQty);
+          const minPl = (minOpt?.option_payload ?? {}) as Record<string, unknown>;
+          const minMonto = Number(minPl.monto ?? 0);
+          const minTxt = minMonto > 0 ? ` (Gs. ${minMonto.toLocaleString("es-PY")})` : "";
+          const minMsg = `La compra mínima es de ${minQty} boletas${minTxt}. Elegí una opción o escribí una cantidad de ${minQty} o más. 🙏`;
+          const sendCtxMin = await getConversationSendContext(state.id);
+          const sendMin = await flowSendText(sendCtxMin, minMsg);
+          if (sendMin.ok) {
+            await persistOutgoingMessage({
+              conversation: state,
+              content: minMsg,
+              messageType: "text",
+              waMessageId: sendMin.waMessageId,
+              raw: sendMin.raw,
+              senderType: "system",
+              automationSource: "flow_engine",
+            });
+          }
+          return { ok: true, status: "quantity_below_minimum" };
+        }
         if (purchaseNode && sorteoIdQty && typedQty >= 1) {
           const visibles = nodeOpts.filter((o) => isPromoVisibleNow(o.option_payload));
           const exact = visibles.find((o) => optQty(o) === typedQty);
