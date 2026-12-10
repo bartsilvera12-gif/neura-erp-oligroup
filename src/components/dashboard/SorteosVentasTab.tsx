@@ -118,7 +118,7 @@ export default function SorteosVentasTab() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetchWithSupabaseSession("/api/sorteos/manual-options", {
+        const res = await fetchWithSupabaseSession("/api/sorteos/manual-options?incluir_ultimo_cerrado=1", {
           cache: "no-store",
         });
         const json = (await res.json()) as { success?: boolean; data?: SorteoListItem[] };

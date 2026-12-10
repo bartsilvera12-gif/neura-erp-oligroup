@@ -44,8 +44,25 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(errorResponse(error.message), { status: 400 });
     }
 
+    /**
+     * Solo para consulta en el dashboard (`?incluir_ultimo_cerrado=1`): suma el último sorteo
+     * cerrado/finalizado. No se usa para cargar ventas; la pantalla de cupones manuales no lo pide.
+     */
+    let extra: unknown[] = [];
+    if (request.nextUrl.searchParams.get("incluir_ultimo_cerrado") === "1") {
+      const { data: cerrado } = await sb
+        .from("sorteos")
+        .select("id, nombre, estado, precio_por_boleto")
+        .eq("empresa_id", empresaId)
+        .in("estado", ["cerrado", "finalizado"])
+        .order("fecha_sorteo", { ascending: false, nullsFirst: false })
+        .order("created_at", { ascending: false })
+        .limit(1);
+      extra = cerrado ?? [];
+    }
+
     const rows = (
-      (data ?? []) as Array<{
+      [...(data ?? []), ...extra] as Array<{
         id?: unknown;
         nombre?: unknown;
         estado?: unknown;
