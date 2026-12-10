@@ -8,7 +8,19 @@ import { readCodigoVerificador } from "@/lib/sorteos/revendedor-codigo-verificad
 
 const VALID_STATES = ["confirmado", "pendiente_revision"];
 
+export type RevendedorVentaDetalle = {
+  id: string;
+  numero_orden: number;
+  fecha: string;
+  comprador: string;
+  boletos: number;
+  monto: number;
+  promo: string | null;
+  estado_pago: string;
+};
+
 export type RevendedorResumenRow = {
+  detalle?: RevendedorVentaDetalle[];
   id: string;
   nombre: string;
   codigo_referido: string | null;
@@ -43,6 +55,18 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(errorResponse("sorteo_id es obligatorio"), { status: 400 });
     }
 
+    // Período opcional (YYYY-MM-DD, hora de Paraguay -03:00). Filtra solo las ventas (órdenes).
+    const sp = new URL(request.url).searchParams;
+    const isoDay = /^\d{4}-\d{2}-\d{2}$/;
+    const desdeQ = (sp.get("desde") ?? "").trim();
+    const hastaQ = (sp.get("hasta") ?? "").trim();
+    if ((desdeQ && !isoDay.test(desdeQ)) || (hastaQ && !isoDay.test(hastaQ))) {
+      return NextResponse.json(errorResponse("Fechas inválidas (usar AAAA-MM-DD)"), { status: 400 });
+    }
+    const desdeTs = desdeQ ? `${desdeQ}T00:00:00.000-03:00` : null;
+    const hastaTs = hastaQ ? `${hastaQ}T23:59:59.999-03:00` : null;
+    const conPeriodo = Boolean(desdeTs || hastaTs);
+
     const sb = await getChatServiceClientForEmpresa(empresaId);
 
     // Revendedores del sorteo
@@ -69,16 +93,48 @@ export async function GET(request: NextRequest) {
         sb.from("sorteo_revendedor_clicks").select("id", { count: "exact", head: true }).eq("empresa_id", empresaId).eq("revendedor_id", rv.id),
         sb.from("sorteo_revendedor_clicks").select("id", { count: "exact", head: true }).eq("empresa_id", empresaId).eq("revendedor_id", rv.id).not("redeemed_at", "is", null),
         sb.from("chat_flow_sessions").select("id", { count: "exact", head: true }).eq("empresa_id", empresaId).eq("revendedor_id", rv.id),
-        sb.from("sorteo_entradas").select("estado_pago, monto_total, cantidad_boletos").eq("empresa_id", empresaId).eq("revendedor_id", rv.id),
+        (() => {
+          let q = sb
+            .from("sorteo_entradas")
+            .select("id, numero_orden, created_at, nombre_participante, estado_pago, monto_total, cantidad_boletos, promo_nombre")
+            .eq("empresa_id", empresaId)
+            .eq("sorteo_id", sorteoId)
+            .eq("revendedor_id", rv.id);
+          if (desdeTs) q = q.gte("created_at", desdeTs);
+          if (hastaTs) q = q.lte("created_at", hastaTs);
+          return q;
+        })(),
       ]);
 
       let ventas = 0;
       let ventasPend = 0;
       let boletos = 0;
       let monto = 0;
-      for (const e of (entradasR.data ?? []) as Array<{ estado_pago?: string; monto_total?: unknown; cantidad_boletos?: unknown }>) {
+      const detalle: RevendedorVentaDetalle[] = [];
+      for (const e of (entradasR.data ?? []) as Array<{
+        id?: string;
+        numero_orden?: number;
+        created_at?: string;
+        nombre_participante?: string;
+        promo_nombre?: string | null;
+        estado_pago?: string;
+        monto_total?: unknown;
+        cantidad_boletos?: unknown;
+      }>) {
         const st = String(e.estado_pago ?? "");
         if (!VALID_STATES.includes(st)) continue;
+        if (conPeriodo) {
+          detalle.push({
+            id: String(e.id ?? ""),
+            numero_orden: Number(e.numero_orden ?? 0),
+            fecha: String(e.created_at ?? ""),
+            comprador: String(e.nombre_participante ?? ""),
+            boletos: Number(e.cantidad_boletos) || 0,
+            monto: Number(e.monto_total) || 0,
+            promo: e.promo_nombre ?? null,
+            estado_pago: st,
+          });
+        }
         ventas += 1;
         if (st === "pendiente_revision") ventasPend += 1;
         const m = Number(e.monto_total);
@@ -104,6 +160,7 @@ export async function GET(request: NextRequest) {
         monto,
         conversion: clicks > 0 ? ventas / clicks : 0,
         report_slug: revendedorReportSlug(rv.id),
+        ...(conPeriodo ? { detalle } : {}),
       });
     }
 

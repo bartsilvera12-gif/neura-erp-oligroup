@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { fetchWithSupabaseSession } from "@/lib/api/fetch-with-supabase-session";
 import { createRevendedor, deleteRevendedor } from "@/lib/sorteos/revendedores-actions";
 
@@ -23,7 +23,24 @@ type RevRow = {
   monto: number;
   conversion: number;
   report_slug: string;
+  detalle?: VentaDetalle[];
 };
+
+type VentaDetalle = {
+  id: string;
+  numero_orden: number;
+  fecha: string;
+  comprador: string;
+  boletos: number;
+  monto: number;
+  promo: string | null;
+  estado_pago: string;
+};
+
+function diaPY(offsetDias: number): string {
+  const d = new Date(Date.now() + offsetDias * 86400000);
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Asuncion" }).format(d);
+}
 
 type Resumen = {
   sorteo_id: string;
@@ -75,15 +92,20 @@ export default function RevendedoresModulePage() {
     })();
   }, []);
 
+  const [desde, setDesde] = useState("");
+  const [hasta, setHasta] = useState("");
+  const [detalleRevId, setDetalleRevId] = useState<string | null>(null);
+  const conPeriodo = Boolean(desde || hasta);
+
   const load = useCallback(async (sid: string) => {
+    const d = desde;
+    const h = hasta;
     if (!sid) return;
     setLoading(true);
     setErr(null);
     try {
-      const res = await fetchWithSupabaseSession(
-        `/api/sorteos/revendedores/resumen?sorteo_id=${encodeURIComponent(sid)}`,
-        { cache: "no-store" }
-      );
+      const qs = `sorteo_id=${encodeURIComponent(sid)}${d ? `&desde=${d}` : ""}${h ? `&hasta=${h}` : ""}`;
+      const res = await fetchWithSupabaseSession(`/api/sorteos/revendedores/resumen?${qs}`, { cache: "no-store" });
       const json = (await res.json().catch(() => ({}))) as { success?: boolean; data?: Resumen; error?: string };
       if (!res.ok || !json.success || !json.data) {
         setErr(json.error ?? `Error ${res.status}`);
@@ -96,7 +118,7 @@ export default function RevendedoresModulePage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [desde, hasta]);
 
   useEffect(() => {
     if (sorteoId) void load(sorteoId);
@@ -385,6 +407,70 @@ export default function RevendedoresModulePage() {
         </form>
       ) : null}
 
+      {/* Filtro por período */}
+      <div className="mb-4 flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <label className="text-xs font-medium text-slate-600">
+          <span className="mb-1 block">Desde</span>
+          <input
+            type="date"
+            value={desde}
+            max={hasta || undefined}
+            onChange={(e) => setDesde(e.target.value)}
+            className="rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-[#4FAEB2] focus:outline-none"
+          />
+        </label>
+        <label className="text-xs font-medium text-slate-600">
+          <span className="mb-1 block">Hasta</span>
+          <input
+            type="date"
+            value={hasta}
+            min={desde || undefined}
+            onChange={(e) => setHasta(e.target.value)}
+            className="rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-[#4FAEB2] focus:outline-none"
+          />
+        </label>
+        <button
+          type="button"
+          onClick={() => {
+            const d = diaPY(0);
+            setDesde(d);
+            setHasta(d);
+          }}
+          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+        >
+          Hoy
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            const d = diaPY(-1);
+            setDesde(d);
+            setHasta(d);
+          }}
+          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+        >
+          Ayer
+        </button>
+        {conPeriodo ? (
+          <button
+            type="button"
+            onClick={() => {
+              setDesde("");
+              setHasta("");
+              setDetalleRevId(null);
+            }}
+            className="rounded-lg px-3 py-2 text-sm font-medium text-[#3F8E91] hover:underline"
+          >
+            Quitar filtro
+          </button>
+        ) : null}
+        <p className="text-[11px] text-slate-400 basis-full">
+          {conPeriodo
+            ? "Ventas, boletos y monto corresponden al período elegido (suma del monto real de cada orden, respetando promociones). Los clics son acumulados."
+            : "Sin fecha: se muestran los acumulados del sorteo."}
+        </p>
+      </div>
+
       {/* KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
         {[
@@ -453,7 +539,8 @@ export default function RevendedoresModulePage() {
                 </tr>
               ) : (
                 revs.map((rev, i) => (
-                  <tr key={rev.id} className="hover:bg-slate-50/60">
+                  <Fragment key={rev.id}>
+                  <tr className="hover:bg-slate-50/60">
                     <td className="px-4 py-3 text-slate-400 tabular-nums">{i + 1}</td>
                     <td className="px-4 py-3">
                       <div className="font-semibold text-slate-900">{rev.nombre || "(sin nombre)"}</div>
@@ -489,6 +576,16 @@ export default function RevendedoresModulePage() {
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        {conPeriodo ? (
+                          <button
+                            type="button"
+                            onClick={() => setDetalleRevId((c) => (c === rev.id ? null : rev.id))}
+                            title="Ver las ventas del período"
+                            className="inline-flex items-center rounded-lg border border-[#4FAEB2]/40 bg-[#4FAEB2]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#3F8E91] hover:bg-[#4FAEB2]/20"
+                          >
+                            {detalleRevId === rev.id ? "Ocultar ventas" : "Ver ventas"}
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           disabled={downloading !== null}
@@ -562,6 +659,43 @@ export default function RevendedoresModulePage() {
                       </div>
                     </td>
                   </tr>
+                  {conPeriodo && detalleRevId === rev.id ? (
+                    <tr className="bg-slate-50/70">
+                      <td colSpan={10} className="px-4 py-3">
+                        {(rev.detalle ?? []).length === 0 ? (
+                          <div className="text-sm text-slate-500">Sin ventas en el período.</div>
+                        ) : (
+                          <table className="w-full text-xs">
+                            <thead>
+                              <tr className="text-left uppercase text-[10px] text-slate-500">
+                                <th className="py-1 pr-3">Orden</th>
+                                <th className="py-1 pr-3">Fecha</th>
+                                <th className="py-1 pr-3">Comprador</th>
+                                <th className="py-1 pr-3">Promo</th>
+                                <th className="py-1 pr-3 text-right">Boletos</th>
+                                <th className="py-1 text-right">Monto</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {(rev.detalle ?? []).map((v) => (
+                                <tr key={v.id} className="border-t border-slate-200">
+                                  <td className="py-1 pr-3 tabular-nums">#{v.numero_orden}</td>
+                                  <td className="py-1 pr-3">
+                                    {new Date(v.fecha).toLocaleString("es-PY", { timeZone: "America/Asuncion" })}
+                                  </td>
+                                  <td className="py-1 pr-3">{v.comprador || "—"}</td>
+                                  <td className="py-1 pr-3">{v.promo || "—"}</td>
+                                  <td className="py-1 pr-3 text-right tabular-nums">{v.boletos}</td>
+                                  <td className="py-1 text-right tabular-nums font-medium">{fmtGs(v.monto)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        )}
+                      </td>
+                    </tr>
+                  ) : null}
+                  </Fragment>
                 ))
               )}
             </tbody>
