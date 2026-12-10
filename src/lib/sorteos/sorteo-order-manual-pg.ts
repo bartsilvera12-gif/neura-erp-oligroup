@@ -52,6 +52,8 @@ export type SorteoManualCashInput = {
   codigoVerificador?: string | null;
   /** Nombre de la promo elegida (mismo botón que ofrece el bot), para trazar el precio cobrado. */
   promoNombre?: string | null;
+  /** Monto promocional ya validado contra las promos del bot. Si viene, se cobra este monto. */
+  montoPromo?: number | null;
   /** Método de pago de la venta manual (efectivo | transferencia). Por defecto "efectivo". */
   metodoPago?: "efectivo" | "transferencia";
 };
@@ -275,9 +277,11 @@ export async function createSorteoManualCashSaleViaDirectPostgres(
           "El sorteo no tiene un precio por boleto válido configurado. Configuralo en el sorteo para registrar la venta manual.",
       };
     }
-    const montoFinal = Math.round(precioBase * qty);
-    const precioFuenteIns = "lista";
-    const precioRegularRef: number | null = null;
+    const listaCalc = Math.round(precioBase * qty);
+    const esPromo = input.montoPromo != null && input.montoPromo > 0;
+    const montoFinal = esPromo ? Math.round(input.montoPromo as number) : listaCalc;
+    const precioFuenteIns = esPromo ? "promo" : "lista";
+    const precioRegularRef: number | null = esPromo ? listaCalc : null;
 
     const wa = normalizeTelefonoSorteo(input.telefono);
     const ce = input.cedula.trim();
@@ -439,7 +443,7 @@ export async function createSorteoManualCashSaleViaDirectPostgres(
       numeroOrden,
       cupones: cupInsert.cupones,
       cantidadBoletos: qty,
-      montoTotal: montoRounded,
+      montoTotal: montoFinal,
       promoNombre: "",
       precioFuente: precioFuenteIns,
       estadoPago: "confirmado",

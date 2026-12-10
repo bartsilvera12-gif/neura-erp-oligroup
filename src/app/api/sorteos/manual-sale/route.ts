@@ -9,6 +9,7 @@ import {
 } from "@/lib/supabase/empresa-data-schema";
 import { getChatPostgresPool } from "@/lib/supabase/chat-pg-pool";
 import { createSorteoManualCashSaleViaDirectPostgres } from "@/lib/sorteos/sorteo-order-manual-pg";
+import { loadManualPromosForEmpresa } from "@/lib/sorteos/manual-promos-server";
 import { buildManualSaleOrderResultFromPg } from "@/lib/sorteos/sorteo-manual-order-result-pg";
 import {
   buildOrderResultFromEntradaId,
@@ -113,7 +114,30 @@ export async function POST(request: NextRequest) {
     const empresaId = ctx.auth.empresa_id;
     const schema = await fetchDataSchemaForEmpresaId(empresaId);
 
+    /**
+     * Promo con precio propio (ej. 70 boletas = Gs. 100.000): se respeta el monto promocional
+     * solo si coincide con una promo vigente del bot (mismo nombre, cantidad y monto).
+     * Cualquier otro caso se cobra a precio de lista, como siempre.
+     */
+    let montoPromo: number | null = null;
+    if (promoNombre) {
+      try {
+        const promos = await loadManualPromosForEmpresa(empresaId);
+        const p = promos.find(
+          (x) =>
+            x.label === promoNombre &&
+            x.monto != null &&
+            x.cantidad === Math.floor(cantidad) &&
+            Math.round(x.monto) === Math.round(montoTotal)
+        );
+        if (p && p.monto != null) montoPromo = Math.round(p.monto);
+      } catch {
+        montoPromo = null;
+      }
+    }
+
     const created = await createSorteoManualCashSaleViaDirectPostgres({
+      montoPromo,
       schema,
       empresaId,
       sorteoId,
