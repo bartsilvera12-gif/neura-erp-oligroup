@@ -212,6 +212,80 @@ async function isTerminalFlowNode(
   return !hasOptionTarget;
 }
 
+/** Ventana tras una compra finalizada en la que las respuestas de cortesía no reinician el flujo. */
+export const POST_PURCHASE_COURTESY_WINDOW_MS = 60 * 60 * 1000;
+
+const COURTESY_WORDS = new Set([
+  "gracias", "muchas", "mil", "gracia", "grax", "gracais", "ok", "okey", "okay", "oka", "dale", "listo", "perfecto",
+  "genial", "excelente", "bueno", "buenisimo", "bien", "vale", "de", "nada", "gracias!", "si", "sii", "joya",
+  "barbaro", "por", "todo", "saludos", "bendiciones", "buen", "buena", "buenas", "dia", "dias", "tarde", "tardes",
+  "noche", "noches", "igualmente", "igual", "lo", "que", "mejor", "espero", "ganar", "suerte", "adios", "chau",
+  "chao", "hasta", "luego", "ya", "recibi", "recibido", "entendido", "claro", "amen", "dios", "te", "bendiga", "gracie",
+  "thanks", "thx", "ty", "jaja", "jeje", "haha", "mas", "todos",
+]);
+
+/**
+ * Mensaje de cierre/cortesía: sticker, reacción, solo emojis/símbolos, o frases cortas tipo
+ * “gracias”, “ok”, “dale”, “muchas gracias 🙏”. Una frase con palabras fuera de la lista NO es cortesía.
+ */
+export function isCourtesyInbound(messageType: string, content: string | null | undefined): boolean {
+  const t = (messageType ?? "").toLowerCase();
+  if (t === "sticker" || t === "reaction") return true;
+  if (t !== "text") return false;
+  const n = normalizePhrase(content ?? "");
+  if (!n) return false;
+  const words = n
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(" ")
+    .filter(Boolean);
+  if (words.length === 0) return true; // solo emojis / signos
+  if (words.length > 5) return false;
+  return words.every((w) => COURTESY_WORDS.has(w));
+}
+
+/**
+ * ¿La conversación está parada en el nodo final de una compra completada hace menos de 1 hora?
+ * (último `node_sent` de ese nodo terminal de texto).
+ */
+export async function isInPostPurchaseCourtesyWindow(
+  supabase: SupabaseAdmin,
+  empresaId: string,
+  conversationId: string,
+  flowCode: string | null | undefined,
+  nodeCode: string | null | undefined
+): Promise<boolean> {
+  const fc = flowCode?.trim();
+  const nc = nodeCode?.trim();
+  if (!fc || !nc) return false;
+  try {
+    const { data: node } = await supabase
+      .from("chat_flow_nodes")
+      .select("node_type")
+      .eq("empresa_id", empresaId)
+      .eq("flow_code", fc)
+      .eq("node_code", nc)
+      .eq("is_active", true)
+      .maybeSingle();
+    if ((node as { node_type?: string } | null)?.node_type !== "text") return false;
+    if (!(await isTerminalFlowNode(supabase, empresaId, fc, nc))) return false;
+    const since = new Date(Date.now() - POST_PURCHASE_COURTESY_WINDOW_MS).toISOString();
+    const { data: ev } = await supabase
+      .from("chat_flow_events")
+      .select("id")
+      .eq("empresa_id", empresaId)
+      .eq("conversation_id", conversationId)
+      .eq("flow_code", fc)
+      .eq("node_code", nc)
+      .eq("event_type", "node_sent")
+      .gte("created_at", since)
+      .limit(1);
+    return (ev ?? []).length > 0;
+  } catch (e) {
+    console.warn(LOG, "post_purchase_window_check_failed", { conversationId, err: e instanceof Error ? e.message : String(e) });
+    return false;
+  }
+}
+
 export type MaybeRestartForPurchaseIntentArgs = {
   messageType: string;
   content: string;
@@ -285,6 +359,12 @@ export async function maybeRestartForPurchaseIntent(
   // NO terminales (a mitad del flujo) se sigue exigiendo keyword.
   let reengageTerminal = false;
   if (!matched) {
+    if (
+      isCourtesyInbound(args.messageType, content) &&
+      (await isInPostPurchaseCourtesyWindow(supabase, empresaId, conversationId, effectiveFlow, args.convNode))
+    ) {
+      return noop("post_purchase_courtesy");
+    }
     reengageTerminal = await isTerminalFlowNode(supabase, empresaId, effectiveFlow, args.convNode);
     if (!reengageTerminal) return noop("no_keyword_match");
   }

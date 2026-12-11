@@ -26,7 +26,11 @@ import {
 import { attachInboundMessageMedia } from "@/lib/chat/inbound-media-attach";
 import { fetchChatChannelConfigForWebhookWakeKeywords } from "@/lib/chat/fetch-channel-config-webhook";
 import { evaluateBotWakeForInbound, shouldWakeBotOnAnyMessage } from "@/lib/chat/bot-wake-keywords";
-import { maybeRestartForPurchaseIntent } from "@/lib/chat/flow-restart-intent";
+import {
+  isCourtesyInbound,
+  isInPostPurchaseCourtesyWindow,
+  maybeRestartForPurchaseIntent,
+} from "@/lib/chat/flow-restart-intent";
 import {
   CONV_LOG,
   isFlowKnownAndActiveInCatalog,
@@ -1102,7 +1106,23 @@ export async function processInboundWebhookValue(
        * (`flow_session_active`) ni si un agente ya contestó en esa conversación
        * (`agent_already_replied`). Ver `shouldWakeBotOnAnyMessage`.
        */
-      if (!restartedThisMessage) {
+      /**
+       * Compra finalizada hace < 1 h: "gracias", "ok", emojis, stickers solo son cierre.
+       * No reinicia el flujo ni se responde; pasada la hora el cliente vuelve a ser atendido normal.
+       */
+      let postPurchaseCourtesySkip = false;
+      if (
+        !restartedThisMessage &&
+        !convHuman &&
+        convFlowStatus !== "human" &&
+        isCourtesyInbound(message_type, content) &&
+        (await isInPostPurchaseCourtesyWindow(supabase, empresaId, conversationId, convFlow, convNode))
+      ) {
+        postPurchaseCourtesySkip = true;
+        console.info(CONV_LOG, "post_purchase_courtesy_skip", { conversationId, message_type });
+      }
+
+      if (!restartedThisMessage && !postPurchaseCourtesySkip) {
         const hasActiveFlowSession = Boolean(
           (existingConv as { active_flow_session_id?: string | null }).active_flow_session_id
         );
@@ -1805,7 +1825,9 @@ export async function processInboundWebhookValue(
         }
       }
 
-      if (ventasCerradasSkip) {
+      if (postPurchaseCourtesySkip) {
+        // Cierre de cortesía tras compra finalizada: el flujo no se toca.
+      } else if (ventasCerradasSkip) {
         // Ya se avisó (o se avisó hace poco): no se presenta ningún nodo del flujo.
       } else if (skipFlowForBusinessAutomation) {
         console.info(logW, "skip_flow_engine_business_automation", {
