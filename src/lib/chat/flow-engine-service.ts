@@ -1288,11 +1288,14 @@ export function createFlowEngine(ctx: FlowEngineContext) {
   ): Promise<{ nombre: string; cedula: string; ciudad: string; telefono: string } | null> {
     const digits = String(toDigits ?? "").replace(/\D/g, "");
     if (!digits) return null;
+    // Compras por WhatsApp guardan 595XXXXXXXXX; las manuales del ERP guardan 09XXXXXXXX.
+    const national = digits.startsWith("595") ? digits.slice(3) : digits.replace(/^0+/, "");
+    const phoneVariants = Array.from(new Set([digits, `595${national}`, `0${national}`, national]));
     const { data, error } = await supabase
       .from("sorteo_entradas")
       .select("nombre_participante, documento, ciudad, telefono_contacto, estado_pago, created_at")
       .eq("empresa_id", empresaId)
-      .eq("whatsapp_numero", digits)
+      .in("whatsapp_numero", phoneVariants)
       .order("created_at", { ascending: false })
       .limit(10);
     if (error) {
