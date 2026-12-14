@@ -164,6 +164,48 @@ async function mergeFlowDataForTicketRender(params: {
   return merged;
 }
 
+/** Pausa entre imágenes y reintentos: WhatsApp corta con "pair rate limit" (#131056) si se manda una ráfaga larga. */
+const TICKET_SEND_GAP_MS = 700;
+const TICKET_RATE_LIMIT_WAITS_MS = [4000, 8000, 15000, 30000];
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRateLimitError(err: string | undefined): boolean {
+  return /131056|rate limit|too many|\b429\b/i.test(err ?? "");
+}
+
+async function sendTicketImageWithRetry(
+  outbound: Awaited<ReturnType<typeof resolveOutboundTextContextFromIds>>,
+  imageUrl: string,
+  caption: string
+): Promise<{ ok: boolean; waMessageId?: string | null; raw?: unknown; error?: string }> {
+  for (let attempt = 0; ; attempt++) {
+    let r: { ok: boolean; waMessageId?: string | null; raw?: unknown; error?: string };
+    if (outbound.provider === "ycloud") {
+      r = await sendYCloudWhatsappMediaViaLink({
+        apiKey: outbound.apiKey,
+        fromE164: outbound.fromE164,
+        toDigits: outbound.toDigits,
+        kind: "image",
+        mediaLink: imageUrl,
+        caption,
+      });
+    } else {
+      r = await sendWhatsAppImage({
+        toDigits: outbound.toDigits,
+        phoneNumberId: outbound.phoneNumberId,
+        accessToken: outbound.accessToken,
+        imageUrl,
+        caption,
+      });
+    }
+    if (r.ok || !isRateLimitError(r.error) || attempt >= TICKET_RATE_LIMIT_WAITS_MS.length) return r;
+    await sleepMs(TICKET_RATE_LIMIT_WAITS_MS[attempt]!);
+  }
+}
+
 export type MaybeGenerateAndSendSorteoTicketDeliveryInput = {
   supabase: AppSupabaseClient;
   empresaId: string;
@@ -621,25 +663,8 @@ export async function maybeGenerateAndSendSorteoTicketDelivery(
         throw new Error(signed.error ?? "signed_url");
       }
 
-      let sendResult: { ok: boolean; waMessageId?: string | null; raw?: unknown; error?: string };
-      if (outbound.provider === "ycloud") {
-        sendResult = await sendYCloudWhatsappMediaViaLink({
-          apiKey: outbound.apiKey,
-          fromE164: outbound.fromE164,
-          toDigits: outbound.toDigits,
-          kind: "image",
-          mediaLink: signed.url,
-          caption,
-        });
-      } else {
-        sendResult = await sendWhatsAppImage({
-          toDigits: outbound.toDigits,
-          phoneNumberId: outbound.phoneNumberId,
-          accessToken: outbound.accessToken,
-          imageUrl: signed.url,
-          caption,
-        });
-      }
+      if (i > 0) await sleepMs(TICKET_SEND_GAP_MS);
+      const sendResult = await sendTicketImageWithRetry(outbound, signed.url, caption);
 
       if (!sendResult.ok) {
         console.warn("[sorteo-ticket] whatsapp_send_error", {
@@ -1092,25 +1117,8 @@ export async function resendSorteoTicketByDeliveryId(input: {
     const signed = await createSignedUrlForTicket(input.supabase, path, 600);
     if (!signed.url) return { ok: false, error: signed.error ?? "signed_url" };
 
-    let sendResult: { ok: boolean; waMessageId?: string | null; raw?: unknown; error?: string };
-    if (outbound.provider === "ycloud") {
-      sendResult = await sendYCloudWhatsappMediaViaLink({
-        apiKey: outbound.apiKey,
-        fromE164: outbound.fromE164,
-        toDigits: outbound.toDigits,
-        kind: "image",
-        mediaLink: signed.url,
-        caption,
-      });
-    } else {
-      sendResult = await sendWhatsAppImage({
-        toDigits: outbound.toDigits,
-        phoneNumberId: outbound.phoneNumberId,
-        accessToken: outbound.accessToken,
-        imageUrl: signed.url,
-        caption,
-      });
-    }
+    if (i > 0) await sleepMs(TICKET_SEND_GAP_MS);
+    const sendResult = await sendTicketImageWithRetry(outbound, signed.url, caption);
 
     if (!sendResult.ok) return { ok: false, error: sendResult.error ?? "send_failed" };
 

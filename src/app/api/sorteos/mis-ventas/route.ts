@@ -72,7 +72,11 @@ export async function GET(request: NextRequest) {
         e.nombre_participante ILIKE $${p} ESCAPE '\\'
         OR COALESCE(e.documento::text, '') ILIKE $${p} ESCAPE '\\'
         OR COALESCE(e.whatsapp_numero, '') ILIKE $${p} ESCAPE '\\'
-        OR CAST(e.numero_orden AS text) ILIKE $${p} ESCAPE '\\'
+        OR ${
+          /^\d+$/.test(qRaw)
+            ? (params.push(qRaw), `CAST(e.numero_orden AS text) = $${params.length}`)
+            : `CAST(e.numero_orden AS text) ILIKE $${p} ESCAPE '\\'`
+        }
       )`;
     }
 
