@@ -222,7 +222,20 @@ const COURTESY_WORDS = new Set([
   "noche", "noches", "igualmente", "igual", "lo", "que", "mejor", "espero", "ganar", "suerte", "adios", "chau",
   "chao", "hasta", "luego", "ya", "recibi", "recibido", "entendido", "claro", "amen", "dios", "te", "bendiga", "gracie",
   "thanks", "thx", "ty", "jaja", "jeje", "haha", "mas", "todos",
+  "y", "e", "a", "el", "la", "les", "le", "se", "me", "mi", "su", "tambien", "feliz", "navidad", "ano", "nuevo",
+  "voy", "auto", "camioneta", "toyota", "bendecido", "bendecida", "bendecidos", "amigo", "amiga", "hermano",
+  "hermana", "estimado", "estimada", "senor", "senora", "fuerte", "abrazo", "cuidese", "cuidate",
 ]);
+
+/** Variantes con letras repetidas o errores de tipeo (“graciasss”, “graciad”, “okkk”, “daleee”, “jajaja”). */
+function isCourtesyWord(w: string): boolean {
+  if (COURTESY_WORDS.has(w)) return true;
+  const collapsed = w.replace(/(.)\1+/g, "$1");
+  if (COURTESY_WORDS.has(collapsed)) return true;
+  if (/^grac\p{L}{0,6}$/u.test(collapsed)) return true; // gracias, graciad, gracs…
+  if (/^(ja)+j?$|^(je)+j?$|^(ji)+j?$/.test(collapsed)) return true;
+  return false;
+}
 
 /**
  * Mensaje de cierre/cortesía: sticker, reacción, solo emojis/símbolos, o frases cortas tipo
@@ -239,8 +252,9 @@ export function isCourtesyInbound(messageType: string, content: string | null | 
     .split(" ")
     .filter(Boolean);
   if (words.length === 0) return true; // solo emojis / signos
-  if (words.length > 5) return false;
-  return words.every((w) => COURTESY_WORDS.has(w));
+  if (words.length > 8) return false;
+  // Al menos una palabra de cortesía real (no solo conectores) y todas las demás permitidas.
+  return words.every(isCourtesyWord) && words.some((w) => !["y", "e", "a", "el", "la", "de", "lo", "que", "por", "me", "mi", "su", "se", "le", "les"].includes(w));
 }
 
 /**
