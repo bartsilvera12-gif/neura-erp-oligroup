@@ -429,9 +429,13 @@ export function ConversacionesClient({
   >([]);
   const [compApproveLoading, setCompApproveLoading] = useState(false);
   const [compApprovePromoId, setCompApprovePromoId] = useState("");
+  const [compApproveManualCantidad, setCompApproveManualCantidad] = useState("");
+  const [compApproveManualMonto, setCompApproveManualMonto] = useState("");
 
   useEffect(() => {
     if (!compApproveConfirmId) {
+      setCompApproveManualCantidad("");
+      setCompApproveManualMonto("");
       setCompApproveCtx(null);
       setCompApprovePromos([]);
       setCompApprovePromoId("");
@@ -2083,6 +2087,46 @@ export function ConversacionesClient({
                     </select>
                   </div>
                 ) : null}
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-500 uppercase mb-1">
+                    Cantidad de boletas a generar (opcional)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={1000}
+                    step={1}
+                    className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-sm"
+                    placeholder="Cantidad según el pago recibido"
+                    value={compApproveManualCantidad}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setCompApproveManualCantidad(v);
+                      if (v && !compApproveManualMonto && compApproveCtx?.ocrMonto != null) {
+                        setCompApproveManualMonto(String(compApproveCtx.ocrMonto));
+                      }
+                    }}
+                  />
+                  {compApproveManualCantidad ? (
+                    <>
+                      <label className="block text-[11px] font-semibold text-slate-500 uppercase mt-2 mb-1">
+                        Monto Gs. aprobado
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        step={1}
+                        className="w-full border border-slate-200 rounded-lg px-2 py-1.5 text-sm"
+                        placeholder="Monto transferido (vacío = precio de lista)"
+                        value={compApproveManualMonto}
+                        onChange={(e) => setCompApproveManualMonto(e.target.value)}
+                      />
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Si completás la cantidad, se usa en lugar del combo elegido y queda registrado en la auditoría.
+                      </p>
+                    </>
+                  ) : null}
+                </div>
               </div>
             )}
             <div className="mt-5 flex justify-end gap-2">
@@ -2108,10 +2152,34 @@ export function ConversacionesClient({
                     setCompApprovalInfo(null);
                     try {
                       const chosen = compApprovePromos.find((p) => p.id === compApprovePromoId);
+                      const manualQty = Math.trunc(Number(compApproveManualCantidad));
+                      const manualMontoNum = Number(compApproveManualMonto);
+                      const hasManual =
+                        compApproveManualCantidad.trim() !== "" &&
+                        Number.isFinite(manualQty) &&
+                        manualQty >= 1 &&
+                        manualQty <= 1000;
+                      if (compApproveManualCantidad.trim() !== "" && !hasManual) {
+                        setSendError("La cantidad de boletas debe estar entre 1 y 1000.");
+                        return;
+                      }
                       const res = await approveComprobanteValidacion(
                         vid,
                         null,
-                        chosen
+                        hasManual
+                          ? {
+                              selectedOption: {
+                                cantidad: manualQty,
+                                monto:
+                                  compApproveManualMonto.trim() !== "" &&
+                                  Number.isFinite(manualMontoNum) &&
+                                  manualMontoNum > 0
+                                    ? Math.round(manualMontoNum)
+                                    : null,
+                                label: null,
+                              },
+                            }
+                          : chosen
                           ? {
                               selectedOption: {
                                 cantidad: chosen.cantidad,
