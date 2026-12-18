@@ -92,6 +92,21 @@ export const MOTIVO_TRANSFERENCIA_NO_CONCRETADA = "transferencia_no_concretada";
 const MSG_TRANSFERENCIA_NO_CONCRETADA =
   "Este comprobante corresponde a una transferencia que todavía no se concretó (quedó en la pantalla de confirmación). Completá la transferencia y enviá el comprobante final, o hablá con un asesor.";
 
+/** Motivo persistido cuando el comprobante dice que la transferencia aún no se acreditó ("A enviar", "Pendiente"…). */
+export const MOTIVO_TRANSFERENCIA_PENDIENTE_ACREDITACION = "transferencia_pendiente_acreditacion";
+
+const MSG_TRANSFERENCIA_PENDIENTE_ACREDITACION =
+  "Recibimos tu comprobante, pero indica que la transferencia todavía no se acreditó (por ejemplo \"A enviar\" o \"Pendiente\"). Lo dejamos en revisión: un asesor va a verificar si el dinero ingresó. Si no ingresó, podés enviar un nuevo comprobante y seguimos con la misma compra.";
+
+/** Comprobantes cuyo estado indica que el dinero todavía no ingresó: nunca se aprueban solos. */
+export function esComprobanteTransferenciaPendiente(fullText: string): boolean {
+  const t = (fullText || "").replace(/\s+/g, " ");
+  // "Monto a enviar" es una etiqueta normal de comprobantes ya concretados: no cuenta.
+  // "Procesando transferencia" / "en proceso" salen en miles de pagos buenos (apps tipo Mango/Tu Financiera): no se frenan.
+  const sinEtiquetaMonto = t.replace(/monto\s+a\s+enviar/gi, " ");
+  return /\ba enviar\b|\bpendiente\b|\bprogramad[ao]\b|\bpor confirmar\b/i.test(sinEtiquetaMonto);
+}
+
 /** Pantallas previas a confirmar la transferencia (botón "Continuar"/"Confirmar"): no es un comprobante de pago. */
 export function esPantallaTransferenciaSinConcretar(fullText: string): boolean {
   const t = (fullText || "").replace(/\s+/g, " ");
@@ -698,6 +713,11 @@ export async function runComprobanteValidationPipeline(ctx: PipelineCtx): Promis
     // Captura de la pantalla previa ("Continuar"/"Confirmar"): el dinero nunca salió.
     estado = "ocr_error";
     motivo = MOTIVO_TRANSFERENCIA_NO_CONCRETADA;
+  } else if (esComprobanteTransferenciaPendiente(fullText)) {
+    // "A enviar"/"Pendiente"/"Programada"…: el dinero puede no haber ingresado. Queda retenido
+    // en revisión manual (sin borrar nada, sin generar boletas) hasta que el cliente decida.
+    estado = "revision_manual";
+    motivo = MOTIVO_TRANSFERENCIA_PENDIENTE_ACREDITACION;
   } else if (ocrRefStrongDup) {
     estado = "duplicado_ocr";
     motivo = "ocr_duplicado_referencia";
@@ -878,7 +898,9 @@ export async function runComprobanteValidationPipeline(ctx: PipelineCtx): Promis
     const manualText =
       motivo === MOTIVO_REVISION_HUELLA_OCR_DEBIL
         ? settings.messages.ocr_coincidencia_debil
-        : settings.messages.revision_manual;
+        : motivo === MOTIVO_TRANSFERENCIA_PENDIENTE_ACREDITACION
+          ? MSG_TRANSFERENCIA_PENDIENTE_ACREDITACION
+          : settings.messages.revision_manual;
     return {
       kind: "resolved",
       validationId,
@@ -929,6 +951,7 @@ export async function mensajeClienteComprobanteNoValido(
     if (m === MOTIVO_REVISION_HUELLA_OCR_DEBIL || m.startsWith("ocr_huella_similar")) {
       return s.messages.ocr_coincidencia_debil;
     }
+    if (m === MOTIVO_TRANSFERENCIA_PENDIENTE_ACREDITACION) return MSG_TRANSFERENCIA_PENDIENTE_ACREDITACION;
     return s.messages.revision_manual;
   }
   if (estado === "duplicado_hash") return s.messages.hash_duplicado;
