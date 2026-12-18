@@ -87,6 +87,17 @@ const MIN_CHARS_FOR_OCR_FINGERPRINT_CHECK = 120;
 /** Motivo persistido cuando solo coincide huella OCR vs otro historial (sin referencia robusta). */
 export const MOTIVO_REVISION_HUELLA_OCR_DEBIL = "ocr_huella_similar_revision";
 
+export const MOTIVO_TRANSFERENCIA_NO_CONCRETADA = "transferencia_no_concretada";
+
+const MSG_TRANSFERENCIA_NO_CONCRETADA =
+  "Este comprobante corresponde a una transferencia que todavía no se concretó (quedó en la pantalla de confirmación). Completá la transferencia y enviá el comprobante final, o hablá con un asesor.";
+
+/** Pantallas previas a confirmar la transferencia (botón "Continuar"/"Confirmar"): no es un comprobante de pago. */
+export function esPantallaTransferenciaSinConcretar(fullText: string): boolean {
+  const t = (fullText || "").replace(/\s+/g, " ");
+  return /antes de realizar la transferencia|vas a transferir|confirm[aá] los datos/i.test(t);
+}
+
 export type ExtractedReceiptFields = {
   monto: string;
   referencia: string;
@@ -683,7 +694,11 @@ export async function runComprobanteValidationPipeline(ctx: PipelineCtx): Promis
   let estado: ComprobanteEstadoValidacion = "valido";
   let motivo = "ok";
 
-  if (ocrRefStrongDup) {
+  if (esPantallaTransferenciaSinConcretar(fullText)) {
+    // Captura de la pantalla previa ("Continuar"/"Confirmar"): el dinero nunca salió.
+    estado = "ocr_error";
+    motivo = MOTIVO_TRANSFERENCIA_NO_CONCRETADA;
+  } else if (ocrRefStrongDup) {
     estado = "duplicado_ocr";
     motivo = "ocr_duplicado_referencia";
   } else if (ocrFingerprintWeakDup) {
@@ -843,7 +858,10 @@ export async function runComprobanteValidationPipeline(ctx: PipelineCtx): Promis
       flowUpserts,
       advance: false,
       sendInteractive: {
-        body: settings.messages.ocr_insuficiente,
+        body:
+          motivo === MOTIVO_TRANSFERENCIA_NO_CONCRETADA
+            ? MSG_TRANSFERENCIA_NO_CONCRETADA
+            : settings.messages.ocr_insuficiente,
         buttons: [
           { id: COMPROBANTE_BUTTON_IDS.enviar_otro, title: settings.messages.boton_otro_titulo.slice(0, 20) },
           {
