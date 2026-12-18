@@ -4368,6 +4368,18 @@ export function createFlowEngine(ctx: FlowEngineContext) {
         flowSessionId: imgFlowSid,
         traceReadContext: "before_finalize_sorteo_on_image",
       });
+      // Compra ya cerrada: si ESTA sesión ya tiene su orden (sorteo_entrada_id), una imagen posterior
+      // no puede generar otra orden/otras boletas con los datos de la misma sesión (cada media_id
+      // genera una clave de idempotencia nueva). Una compra nueva exige reiniciar el flujo (sesión nueva).
+      if ((rawFdImg[CHAT_FLOW_SORTEO_CONTEXT_FIELDS.sorteo_entrada_id] ?? "").trim()) {
+        console.info(FLOW_SORTEO_LOG, "[order-create]", "[skip_session_already_closed]", {
+          conversation_id: state.id,
+          flow_session_id: imgFlowSid,
+          flow_code: state.flow_code,
+          media_id: params.mediaId,
+        });
+        return { ok: true, status: "sorteo_session_already_closed" };
+      }
       let hydFdImg = await hydrateFlowDataFromSessionEvents(
         state.id,
         state.flow_code as string,
