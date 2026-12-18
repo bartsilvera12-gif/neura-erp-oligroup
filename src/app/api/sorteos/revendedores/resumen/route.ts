@@ -19,6 +19,14 @@ export type RevendedorVentaDetalle = {
   estado_pago: string;
 };
 
+export type RevendedorSinCodigo = {
+  ventas: number;
+  ventas_pendientes: number;
+  boletos: number;
+  monto: number;
+  detalle: RevendedorVentaDetalle[];
+};
+
 export type RevendedorResumenRow = {
   detalle?: RevendedorVentaDetalle[];
   id: string;
@@ -167,6 +175,48 @@ export async function GET(request: NextRequest) {
     // Orden por ventas desc para el leaderboard
     out.sort((a, b) => b.ventas - a.ventas || b.monto - a.monto);
 
+    // Ventas sin código de vendedor (sin revendedor asignado): grupo aparte, no se mezclan con las de código.
+    let sinQ = sb
+      .from("sorteo_entradas")
+      .select("id, numero_orden, created_at, nombre_participante, estado_pago, monto_total, cantidad_boletos, promo_nombre")
+      .eq("empresa_id", empresaId)
+      .eq("sorteo_id", sorteoId)
+      .is("revendedor_id", null);
+    if (desdeTs) sinQ = sinQ.gte("created_at", desdeTs);
+    if (hastaTs) sinQ = sinQ.lte("created_at", hastaTs);
+    const { data: sinRows, error: eSin } = await sinQ.order("created_at", { ascending: true }).limit(5000);
+    if (eSin) return NextResponse.json(errorResponse(eSin.message), { status: 400 });
+    const sinCodigo: RevendedorSinCodigo = { ventas: 0, ventas_pendientes: 0, boletos: 0, monto: 0, detalle: [] };
+    for (const e of (sinRows ?? []) as Array<{
+      id?: string;
+      numero_orden?: number;
+      created_at?: string;
+      nombre_participante?: string;
+      promo_nombre?: string | null;
+      estado_pago?: string;
+      monto_total?: unknown;
+      cantidad_boletos?: unknown;
+    }>) {
+      const st = String(e.estado_pago ?? "");
+      if (!VALID_STATES.includes(st)) continue;
+      const m = Number(e.monto_total) || 0;
+      const c = Number(e.cantidad_boletos) || 0;
+      sinCodigo.ventas += 1;
+      if (st === "pendiente_revision") sinCodigo.ventas_pendientes += 1;
+      sinCodigo.monto += m;
+      if (c > 0) sinCodigo.boletos += Math.trunc(c);
+      sinCodigo.detalle.push({
+        id: String(e.id ?? ""),
+        numero_orden: Number(e.numero_orden ?? 0),
+        fecha: String(e.created_at ?? ""),
+        comprador: String(e.nombre_participante ?? ""),
+        boletos: c,
+        monto: m,
+        promo: e.promo_nombre ?? null,
+        estado_pago: st,
+      });
+    }
+
     const totales = {
       revendedores: out.length,
       ventas: out.reduce((s, r) => s + r.ventas, 0),
@@ -175,7 +225,7 @@ export async function GET(request: NextRequest) {
       clicks: out.reduce((s, r) => s + r.clicks, 0),
     };
 
-    return NextResponse.json(successResponse({ sorteo_id: sorteoId, totales, revendedores: out }));
+    return NextResponse.json(successResponse({ sorteo_id: sorteoId, totales, revendedores: out, sin_codigo: sinCodigo }));
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Error";
     return NextResponse.json(errorResponse(msg), { status: 500 });

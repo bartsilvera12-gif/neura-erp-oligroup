@@ -46,6 +46,13 @@ type Resumen = {
   sorteo_id: string;
   totales: { revendedores: number; ventas: number; boletos: number; monto: number; clicks: number };
   revendedores: RevRow[];
+  sin_codigo?: {
+    ventas: number;
+    ventas_pendientes: number;
+    boletos: number;
+    monto: number;
+    detalle: VentaDetalle[];
+  };
 };
 
 function fmtGs(n: number) {
@@ -61,6 +68,7 @@ export default function RevendedoresModulePage() {
   const [copied, setCopied] = useState<string | null>(null);
   const [copiedBuy, setCopiedBuy] = useState<string | null>(null);
   const [qrRev, setQrRev] = useState<RevRow | null>(null);
+  const [verSinCodigo, setVerSinCodigo] = useState(false);
 
   // Alta de revendedor (antes vivía en el editor del sorteo).
   const [showForm, setShowForm] = useState(false);
@@ -702,6 +710,80 @@ export default function RevendedoresModulePage() {
           </table>
         </div>
       </div>
+
+      {/* Ventas sin código de vendedor (grupo aparte) */}
+      {!loading && data?.sin_codigo ? (
+        <div className="mt-5 rounded-2xl border border-amber-200 bg-amber-50/50 p-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Ventas sin código de vendedor</h2>
+              <p className="text-xs text-slate-500">
+                Órdenes que no tienen revendedor asignado. No están sumadas en la tabla de vendedores de arriba.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-4 text-right">
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Ventas</div>
+                <div className="text-sm font-bold tabular-nums text-slate-900">
+                  {data.sin_codigo.ventas}
+                  {data.sin_codigo.ventas_pendientes > 0 ? (
+                    <span className="text-[10px] font-normal text-amber-600 ml-1">({data.sin_codigo.ventas_pendientes} pend.)</span>
+                  ) : null}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Boletos</div>
+                <div className="text-sm font-bold tabular-nums text-slate-900">{data.sin_codigo.boletos}</div>
+              </div>
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Monto sin código</div>
+                <div className="text-sm font-bold tabular-nums text-slate-900">{fmtGs(data.sin_codigo.monto)}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVerSinCodigo((v) => !v)}
+                className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+              >
+                {verSinCodigo ? "Ocultar ventas sin código" : "Ver ventas sin código"}
+              </button>
+            </div>
+          </div>
+          {verSinCodigo ? (
+            data.sin_codigo.detalle.length === 0 ? (
+              <div className="mt-3 text-sm text-slate-500">No hay ventas sin código en este período.</div>
+            ) : (
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-left uppercase text-[10px] text-slate-500">
+                      <th className="py-1 pr-3">Orden</th>
+                      <th className="py-1 pr-3">Fecha</th>
+                      <th className="py-1 pr-3">Comprador</th>
+                      <th className="py-1 pr-3">Promo</th>
+                      <th className="py-1 pr-3 text-right">Boletos</th>
+                      <th className="py-1 text-right">Monto</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.sin_codigo.detalle.map((v) => (
+                      <tr key={v.id} className="border-t border-amber-200">
+                        <td className="py-1 pr-3 tabular-nums">#{v.numero_orden}</td>
+                        <td className="py-1 pr-3">
+                          {new Date(v.fecha).toLocaleString("es-PY", { timeZone: "America/Asuncion" })}
+                        </td>
+                        <td className="py-1 pr-3">{v.comprador || "—"}</td>
+                        <td className="py-1 pr-3">{v.promo || "—"}</td>
+                        <td className="py-1 pr-3 text-right tabular-nums">{v.boletos}</td>
+                        <td className="py-1 text-right tabular-nums font-medium">{fmtGs(v.monto)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          ) : null}
+        </div>
+      ) : null}
 
       <p className="mt-4 text-[12px] text-slate-400">
         <strong className="font-medium text-slate-500">Enlace de compra</strong>: es el que el revendedor comparte con los compradores (redirige a WhatsApp con su código). El{" "}
