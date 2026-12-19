@@ -427,7 +427,9 @@ export async function maybeRestartForPurchaseIntent(
     preferFlowCode: effectiveFlow,
     trigger: matched ? `purchase_intent:${matched}` : "reengage_terminal_node",
     targetNodeCode: cfg.restart_node_code,
-    preserveReferralFromPreviousSession: true,
+    // Nueva compra: NO heredar el revendedor de la sesión anterior. Solo se atribuye
+    // si el cliente entra de nuevo con el link/código del revendedor.
+    preserveReferralFromPreviousSession: false,
     intentAudit: { matched_keyword: matched ?? "(reengage_terminal_node)" },
   });
 
