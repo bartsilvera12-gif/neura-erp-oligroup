@@ -58,7 +58,7 @@ type TicketBaseRow = {
   storage_path: string | null;
 };
 
-type WindowStatus = "open" | "expired" | "unknown";
+type WindowStatus = "open" | "expired" | "unknown" | "manual";
 
 function computeWindow(lastInboundIso: string | null): {
   whatsapp_window_status: WindowStatus;
@@ -186,6 +186,16 @@ export async function GET(request: NextRequest) {
 
     const enriched = rows.map((r) => {
       const last = r.conversation_id ? lastInboundByConv.get(r.conversation_id) ?? null : null;
+      if (!r.conversation_id) {
+        // Sin conversación de WhatsApp: es una venta cargada a mano en el ERP.
+        return {
+          ...r,
+          whatsapp_window_status: "manual" as WindowStatus,
+          whatsapp_window_label: "Venta manual",
+          whatsapp_window_remaining_ms: null,
+          last_inbound_at: null,
+        };
+      }
       return { ...r, ...computeWindow(last) };
     });
 

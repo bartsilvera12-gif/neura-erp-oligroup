@@ -25,7 +25,7 @@ type VentaImprimir = {
   delivery_id: string | null;
 };
 
-type WindowStatus = "open" | "expired" | "unknown";
+type WindowStatus = "open" | "expired" | "unknown" | "manual";
 
 type TicketRow = {
   id: string;
@@ -100,6 +100,7 @@ function pickDefaultSorteoId(list: Sorteo[]): string {
 
 function windowChipClasses(status: WindowStatus): string {
   if (status === "open") return "border-emerald-200 bg-emerald-50 text-emerald-700";
+  if (status === "manual") return "border-[#4FAEB2]/30 bg-[#4FAEB2]/10 text-[#3F8E91]";
   if (status === "expired") return "border-rose-200 bg-rose-50 text-rose-700";
   return "border-slate-200 bg-slate-50 text-slate-500";
 }
@@ -589,7 +590,9 @@ export default function SorteosTicketsPage() {
                   const wStatus = r.whatsapp_window_status;
                   const resendDisabled = busyId === r.id || wStatus !== "open";
                   const resendTitle =
-                    wStatus === "open"
+                    wStatus === "manual"
+                      ? "Venta manual: el PDF con todas las boletas se envía desde la ventana de la boleta."
+                      : wStatus === "open"
                       ? "Reenviar la imagen por WhatsApp al cliente"
                       : wStatus === "expired"
                         ? "Fuera de la ventana de 24h de WhatsApp. En la siguiente fase se enviará por plantilla aprobada."
@@ -650,12 +653,14 @@ export default function SorteosTicketsPage() {
                           </button>
                           <button
                             type="button"
-                            disabled={resendDisabled}
-                            onClick={() => void resendTicket(r.id)}
+                            disabled={wStatus === "manual" ? busyId === r.id : resendDisabled}
+                            onClick={() =>
+                              wStatus === "manual" ? void imprimirBoleta(r) : void resendTicket(r.id)
+                            }
                             title={resendTitle}
                             className="inline-flex items-center rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
                           >
-                            Reenviar WA
+                            {wStatus === "manual" ? "Enviar PDF" : "Reenviar WA"}
                           </button>
                           <button
                             type="button"

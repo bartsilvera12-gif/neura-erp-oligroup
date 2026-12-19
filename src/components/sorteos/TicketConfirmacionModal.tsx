@@ -88,6 +88,10 @@ export default function TicketConfirmacionModal({
     () => (numeroOrden ? `ticket-orden-${numeroOrden}.pdf` : "ticket.pdf"),
     [numeroOrden]
   );
+  const nombrePdfBoletas = useMemo(
+    () => (numeroOrden ? `boletas-orden-${numeroOrden}.pdf` : "boletas.pdf"),
+    [numeroOrden]
+  );
   const [pdfBusy, setPdfBusy] = useState(false);
 
   /** Fecha de la venta: se fija al abrir el modal (que se abre al confirmar la venta). */
@@ -278,7 +282,30 @@ export default function TicketConfirmacionModal({
     [deliveryId]
   );
 
-  /** Celular con varias boletas: archivos listos para `navigator.share({ files })`. */
+  /**
+   * PDF con TODAS las boletas (una página por boleta, con la misma imagen: diseño y logo).
+   * Un solo archivo, listo para mandar por WhatsApp sin bajar imágenes de a una.
+   */
+  const armarPdfBoletas = useCallback(async (): Promise<Blob> => {
+    const { PDFDocument } = await import("pdf-lib");
+    const pdf = await PDFDocument.create();
+    for (const img of ticketImages) {
+      const blob = await bajarImagen(img);
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      let emb;
+      try {
+        emb = await pdf.embedPng(bytes);
+      } catch {
+        emb = await pdf.embedJpg(bytes);
+      }
+      const page = pdf.addPage([emb.width, emb.height]);
+      page.drawImage(emb, { x: 0, y: 0, width: emb.width, height: emb.height });
+    }
+    const salida = await pdf.save();
+    return new Blob([new Uint8Array(salida)], { type: "application/pdf" });
+  }, [ticketImages, bajarImagen]);
+
+  /** Celular: el PDF único de las boletas, listo para `navigator.share({ files })`. */
   const [archivosShare, setArchivosShare] = useState<File[]>([]);
   useEffect(() => {
     setArchivosShare([]);
@@ -289,22 +316,32 @@ export default function TicketConfirmacionModal({
     let cancelled = false;
     (async () => {
       try {
-        const files = await Promise.all(
-          ticketImages.map(async (img) => {
-            const blob = await bajarImagen(img);
-            return new File([blob], `boleta-${img.cupon ?? "orden"}.png`, { type: "image/png" });
-          })
-        );
+        const blob = await armarPdfBoletas();
+        const files = [new File([blob], nombrePdfBoletas, { type: "application/pdf" })];
         if (cancelled) return;
         if (navigator.canShare({ files })) setArchivosShare(files);
       } catch {
-        /* sin share: queda el ZIP */
+        /* sin share: queda la descarga del PDF */
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [open, ticketImages, bajarImagen]);
+  }, [open, ticketImages, armarPdfBoletas, nombrePdfBoletas]);
+
+  /** Baja el PDF único con todas las boletas. */
+  const descargarPdfBoletas = useCallback(async (): Promise<boolean> => {
+    try {
+      const blob = archivosShare[0] ?? (await armarPdfBoletas());
+      const href = URL.createObjectURL(blob);
+      dispararDescarga(href, nombrePdfBoletas);
+      window.setTimeout(() => URL.revokeObjectURL(href), 60000);
+      return true;
+    } catch {
+      setEnvio({ estado: "error", mensaje: "No se pudo armar el PDF de las boletas. Probá de nuevo." });
+      return false;
+    }
+  }, [archivosShare, armarPdfBoletas, dispararDescarga, nombrePdfBoletas]);
 
   /**
    * PNG(s). Es lo que consume el envío por WhatsApp: baja a la galería del teléfono, que es de
@@ -379,14 +416,15 @@ export default function TicketConfirmacionModal({
     if (archivosShare.length === 0) return;
     /**
      * Con teléfono en la compra NO se usa la hoja nativa (obliga a elegir el contacto, que
-     * tiene que estar agendado): se bajan las imágenes y se abre el chat directo al número.
+     * tiene que estar agendado): se baja el PDF único y se abre el chat directo al número.
      */
     if (waDigits) {
-      descargarTicket(true);
+      const ok = await descargarPdfBoletas();
+      if (!ok) return;
       abrirWaMe();
       setEnvio({
         estado: "ok",
-        mensaje: `Se abrió el chat de ${telefonoCliente || "WhatsApp"} y se bajaron las ${archivosShare.length} imágenes a tu galería. Adjuntalas con 📎 → Galería.`,
+        mensaje: `Se abrió el chat de ${telefonoCliente || "WhatsApp"} y se bajó un PDF con las ${ticketImages.length} boletas. Adjuntalo con 📎 → Documento.`,
       });
       return;
     }
@@ -395,12 +433,12 @@ export default function TicketConfirmacionModal({
         files: archivosShare,
         text: mensaje,
       });
-      setEnvio({ estado: "ok", mensaje: `Se abrió la hoja de compartir con las ${archivosShare.length} boletas.` });
+      setEnvio({ estado: "ok", mensaje: `Se abrió la hoja de compartir con el PDF de las ${ticketImages.length} boletas.` });
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") return;
       setEnvio({ estado: "error", mensaje: "No se pudo abrir la hoja de compartir." });
     }
-  }, [archivosShare, mensaje, waDigits, descargarTicket, abrirWaMe, telefonoCliente]);
+  }, [archivosShare, mensaje, waDigits, descargarPdfBoletas, abrirWaMe, telefonoCliente, ticketImages.length]);
 
   /**
    * PDF de verdad, para archivar o mandar a imprimir. Se arma en el navegador con pdf-lib,
@@ -413,6 +451,10 @@ export default function TicketConfirmacionModal({
     if (pdfBusy) return;
     setPdfBusy(true);
     try {
+      if (ticketImages.length > 0) {
+        await descargarPdfBoletas();
+        return;
+      }
       const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
       const pdf = await PDFDocument.create();
 
@@ -518,6 +560,8 @@ export default function TicketConfirmacionModal({
     }
   }, [
     pdfBusy,
+    ticketImages.length,
+    descargarPdfBoletas,
     cuponesFisicos,
     signedUrl,
     numeroOrden,
@@ -543,19 +587,20 @@ export default function TicketConfirmacionModal({
     const cantImgs = ticketImages.length > 0 ? ticketImages.length : signedUrl ? 1 : 0;
 
     /** Primero la descarga: si se abre wa.me antes, el navegador manda esta pestaña al fondo. */
-    if (cantImgs > 0) descargarTicket();
+    if (cantImgs > 1) void descargarPdfBoletas();
+    else if (cantImgs > 0) descargarTicket();
     abrirWaMe();
 
     setEnvio({
       estado: "ok",
       mensaje:
         cantImgs > 1
-          ? `Se descargó un ZIP con las ${cantImgs} imágenes (una por boleta) y se abrió el chat. Descomprimilo y adjuntá las ${cantImgs} desde tus archivos con 📎.`
+          ? `Se descargó un PDF con las ${cantImgs} boletas y se abrió el chat. Adjuntalo desde tus archivos con 📎 → Documento.`
           : cantImgs === 1
             ? "Ticket descargado y chat abierto. Adjuntalo con 📎 → Galería."
             : `Chat de ${telefonoCliente || "WhatsApp"} abierto con el mensaje y los números.`,
     });
-  }, [envio.estado, ticketImages.length, signedUrl, descargarTicket, abrirWaMe, telefonoCliente]);
+  }, [envio.estado, ticketImages.length, signedUrl, descargarTicket, descargarPdfBoletas, abrirWaMe, telefonoCliente]);
 
   const imprimir = useCallback(() => {
     /**
@@ -673,12 +718,12 @@ export default function TicketConfirmacionModal({
       role="dialog"
       aria-modal="true"
       aria-label="Ticket generado"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-3 sm:p-6"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+      <div className="flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
           <div>
             <h2 className="text-base font-semibold text-slate-800">✅ Venta registrada</h2>
@@ -697,13 +742,13 @@ export default function TicketConfirmacionModal({
         </div>
 
         {cupones.length > 0 ? (
-          <div className="border-b border-slate-100 px-4 py-2 text-xs text-slate-600">
+          <div className="max-h-20 shrink-0 overflow-y-auto border-b border-slate-100 px-4 py-2 text-xs text-slate-600">
             <span className="font-semibold">{cupones.length === 1 ? "Número" : "Números"}:</span>{" "}
             <span className="font-mono tracking-wide text-slate-800">{cupones.join("  ·  ")}</span>
           </div>
         ) : null}
 
-        <div className="flex-1 overflow-auto bg-slate-50 p-3 sm:p-4">
+        <div className="min-h-0 flex-1 overflow-auto bg-slate-50 p-3 sm:p-4">
           {!deliveryId ? (
             <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
               Esta venta no generó imagen de ticket (el sorteo está en modo solo texto o no tiene
@@ -723,12 +768,12 @@ export default function TicketConfirmacionModal({
             <img
               src={signedUrl}
               alt="Ticket generado"
-              className="mx-auto max-h-[62vh] w-auto rounded-lg border border-slate-200 bg-white shadow-sm"
+              className="mx-auto max-h-[40dvh] sm:max-h-[62vh] w-auto rounded-lg border border-slate-200 bg-white shadow-sm"
             />
           ) : null}
         </div>
 
-        <div className="border-t border-slate-100 p-3 sm:p-4">
+        <div className="max-h-[50dvh] shrink-0 overflow-y-auto border-t border-slate-100 p-3 sm:p-4">
           {envio.estado === "ok" ? (
             <div className="mb-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
               {envio.mensaje}
@@ -749,20 +794,20 @@ export default function TicketConfirmacionModal({
               Esta venta tiene <b>{ticketImages.length} boletas</b>.{" "}
               {archivosShare.length > 0
                 ? waDigits
-                  ? "Tocá “Enviar las boletas por WhatsApp”: se abre el chat del número de la compra (sin agendarlo) y las imágenes se bajan a tu galería para adjuntarlas."
-                  : "Tocá “Enviar las boletas por WhatsApp”, elegí WhatsApp y las imágenes salen ya adjuntas (sin descargar ni descomprimir)."
-                : "Se descarga un ZIP con las imágenes (una por boleta): descomprimilo y adjuntalas desde tus archivos."}
+                  ? "Tocá “Enviar las boletas por WhatsApp”: se abre el chat del número de la compra (sin agendarlo) y se baja un PDF con todas las boletas para adjuntarlo."
+                  : "Tocá “Enviar las boletas por WhatsApp”, elegí WhatsApp y el PDF con todas las boletas sale ya adjunto."
+                : "Tocá “Descargar PDF”: se baja un solo PDF con todas las boletas para adjuntarlo desde tus archivos."}
             </div>
           ) : null}
           <p className="mb-2 text-[11px] leading-snug text-slate-500">
             {archivosShare.length > 0
-              ? "En el celular, “Enviar las boletas por WhatsApp” abre la hoja de compartir con todas las imágenes. "
+              ? "En el celular, “Enviar las boletas por WhatsApp” abre la hoja de compartir con un PDF con todas las boletas. "
               : ticketImages.length > 1
-                ? "En la PC, el botón del ZIP baja todas las boletas juntas. "
+                ? "“Descargar PDF” baja todas las boletas juntas en un solo archivo. "
                 : ""}
             “Enviar por WhatsApp” descarga el ticket y abre el chat del número de la compra con
             el mensaje listo: adjuntá la imagen con 📎 → Galería (por eso esa descarga es PNG).
-            “Descargar PDF” guarda el archivo para archivar o imprimir, e “Imprimir / PDF” abre
+            “Descargar PDF” guarda un solo PDF con todas las boletas, e “Imprimir / PDF” abre
             el diálogo del sistema con tu impresora.
           </p>
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
@@ -772,7 +817,7 @@ export default function TicketConfirmacionModal({
                 onClick={() => void compartirArchivos()}
                 className="w-full rounded-lg bg-[#25D366] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#1FB955] sm:w-auto"
               >
-                {`📲 Enviar las ${archivosShare.length} boletas por WhatsApp`}
+                {`📲 Enviar las ${ticketImages.length} boletas por WhatsApp`}
               </button>
             ) : null}
             {ticketImages.length > 1 ? (
@@ -790,7 +835,11 @@ export default function TicketConfirmacionModal({
               disabled={pdfBusy}
               className="w-full rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 sm:w-auto"
             >
-              {pdfBusy ? "Generando…" : "⬇ Descargar PDF"}
+              {pdfBusy
+                ? "Generando…"
+                : ticketImages.length > 1
+                  ? `⬇ Descargar PDF (${ticketImages.length} boletas)`
+                  : "⬇ Descargar PDF"}
             </button>
             <button
               type="button"
