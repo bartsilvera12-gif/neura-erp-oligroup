@@ -74,13 +74,17 @@ function enumerateNumericCandidates(fullText: string): Array<{
   start: number;
   end: number;
 }> {
-  const t = fullText || "";
+  // Cuentas/tarjetas enmascaradas ("**** 9604", "xxxx 9604"): se tapan con espacios
+  // (mismo largo, para no mover posiciones) para que sus dígitos nunca sean "monto".
+  const t = (fullText || "").replace(/(?:[*•●]+[\s-]*)+\d+|[xX]{3,}[\s-]*\d+/g, (m) => " ".repeat(m.length));
   const out: Array<{ raw: string; digits: string; value: number; start: number; end: number }> = [];
-  const re = /\d{1,3}(?:\.\d{3})+(?:,\d{2})?|\d{4,14}/g;
+  // Miles con punto o con coma ("20.000", "Gs. 20,000"), con decimales opcionales.
+  const re = /\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{2})?(?!\d)|\d{4,14}/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(t)) !== null) {
     const raw = m[0];
-    const digits = raw.replace(/\D/g, "");
+    // Quitar decimales finales (",00" / ".00") antes de juntar los dígitos.
+    const digits = raw.replace(/[.,]\d{2}$/, (d, off: number) => (raw.slice(0, off).match(/[.,]\d{3}/) ? "" : d)).replace(/\D/g, "");
     if (digits.length < 4) continue;
     const value = Number(digits);
     if (!Number.isFinite(value) || value < 0) continue;

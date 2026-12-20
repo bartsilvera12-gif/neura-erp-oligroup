@@ -136,7 +136,7 @@ export function extractReceiptFieldsFromOcr(
   let referencia = "";
   // `referencia` antes de `ref` para no matchear el prefijo "Ref" de la palabra "Referencia".
   const refRe =
-    /(?:referencia|operaci[oó]n|comprobante|n[°º]|cod\.?|nro\.?|ref\.?)\s*[:\s.-]*([A-Z0-9][A-Z0-9\-/.]{5,})/i;
+    /(?:referencia|operaci[oó]n|comprobante|n[°º]|cod\.?|nro\.?|ref\.?)\s*[:\s.-]*((?=[A-Z0-9\-/.]*\d)[A-Z0-9][A-Z0-9\-/.]{5,})/i;
   const refM = t.match(refRe);
   if (refM?.[1]) referencia = refM[1].trim();
 
@@ -740,6 +740,15 @@ export async function runComprobanteValidationPipeline(ctx: PipelineCtx): Promis
     motivo =
       `monto_vs_flujo:esperado=${a.monto_validacion_esperado_gs};ocr=${a.monto_validacion_ocr_gs};diff=${a.monto_validacion_diferencia_gs}` +
       ocrPick;
+  } else if (
+    settings.validar_monto_vs_flujo &&
+    montoFlowResult.audit.monto_validacion_status === "omitido_ocr_implausible"
+  ) {
+    // El monto leído no es confiable (no redondo / fuera de rango): no se da por válido,
+    // queda en revisión manual sin generar orden ni boletas.
+    estado = "revision_manual";
+    motivo =
+      `monto_ocr_no_confiable:esperado=${montoFlowResult.audit.monto_validacion_esperado_gs};ocr=${montoFlowResult.audit.monto_validacion_ocr_gs}`;
   } else if (bankFlowResult.apply && !bankFlowResult.ok) {
     estado = "datos_bancarios_incoherentes";
     motivo = bankFlowResult.motivoDetalle ?? "datos_bancarios:discrepancia";
