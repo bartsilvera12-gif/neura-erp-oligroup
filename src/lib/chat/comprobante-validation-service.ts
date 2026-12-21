@@ -110,7 +110,17 @@ export function esComprobanteTransferenciaPendiente(fullText: string): boolean {
 /** Pantallas previas a confirmar la transferencia (botón "Continuar"/"Confirmar"): no es un comprobante de pago. */
 export function esPantallaTransferenciaSinConcretar(fullText: string): boolean {
   const t = (fullText || "").replace(/\s+/g, " ");
-  return /antes de realizar la transferencia|vas a transferir|confirm[aá] los datos/i.test(t);
+  // Comprobantes finales (SIP "cargada con éxito", "en proceso" con ID de transacción): nunca son pantallas previas.
+  if (/con [eé]xito|volver al inicio|id transacci[oó]n/i.test(t)) return false;
+  if (/antes de realizar la transferencia|verifica los datos antes|vas a transferir|confirm[aá] los datos/i.test(t)) {
+    return true;
+  }
+  // SIP: "Alias encontrado … Guardar esta cuenta … Continuar"
+  if (/alias encontrado|guardar esta cuenta/i.test(t)) return true;
+  // SIP: "Monto a enviar … Motivo … Continuar" / "token de seguridad … Enviar"
+  if (/monto\s+a\s+enviar/i.test(t) && /\bcontinuar\b/i.test(t)) return true;
+  if (/se ha generado un token de seguridad/i.test(t)) return true;
+  return false;
 }
 
 export type ExtractedReceiptFields = {
