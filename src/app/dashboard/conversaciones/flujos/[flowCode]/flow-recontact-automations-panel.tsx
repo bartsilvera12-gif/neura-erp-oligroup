@@ -304,7 +304,7 @@ function draftToPayload(d: Draft): Record<string, unknown> {
 const WEEKDAY_LABELS = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 
 const FASE1_NOTICE =
-  "Esta automatización solo guarda configuración. Todavía no envía mensajes automáticamente.";
+  "Las automatizaciones activas envían el mensaje de texto automáticamente por WhatsApp (revisión cada minuto) cuando la conversación cumple las condiciones.";
 
 export function FlowRecontactAutomationsPanel(props: {
   flowCode: string;
@@ -541,11 +541,11 @@ export function FlowRecontactAutomationsPanel(props: {
           Configurá recontactos automáticos para clientes que quedan detenidos en este flujo.
         </p>
         <div className="mt-3 rounded-lg border border-sky-100 bg-sky-50/80 px-3 py-2 text-sm text-sky-900">
-          <strong className="font-medium">FASE 1 — solo configuración</strong>
+          <strong className="font-medium">Envío automático activo</strong>
           <p className="mt-1 text-sky-900/90">{FASE1_NOTICE}</p>
           <p className="mt-2 text-sky-800/85 text-xs">
-            En fases futuras el sistema buscará conversaciones detenidas en los nodos elegidos después del tiempo de
-            inactividad.
+            Se envía solo dentro de las 24 h desde el último mensaje del cliente, respetando horario, intentos y las
+            condiciones (humano a cargo, conversación cerrada, compra confirmada).
           </p>
         </div>
         <button
@@ -842,13 +842,13 @@ export function FlowRecontactAutomationsPanel(props: {
                   }
                 >
                   <option value="none">Sin filtro adicional</option>
-                  <option value="no_confirmed_sorteo_order">Solo si no hay orden sorteo confirmada</option>
+                  <option value="no_confirmed_sorteo_order">No concretó compra de sorteo (sin orden confirmada)</option>
                 </select>
               </div>
             </div>
 
             <div className="border-t border-slate-100 pt-3 space-y-2">
-              <p className="text-xs font-semibold text-slate-700">Mensaje (solo configuración; sin envío)</p>
+              <p className="text-xs font-semibold text-slate-700">Mensaje a enviar</p>
               <select
                 className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm"
                 value={draft.message_type}
@@ -865,7 +865,7 @@ export function FlowRecontactAutomationsPanel(props: {
               {draft.message_type === "session_text" ? (
                 <textarea
                   className="w-full min-h-[88px] border border-slate-200 rounded-lg px-3 py-2 text-sm"
-                  placeholder="Texto que se usará en una fase futura como mensaje de sesión."
+                  placeholder="Texto del mensaje que se enviará al cliente."
                   value={draft.session_text}
                   onChange={(e) => setDraft((d) => ({ ...d, session_text: e.target.value }))}
                 />
@@ -1057,7 +1057,7 @@ export function FlowRecontactAutomationsPanel(props: {
             </div>
             <div className="px-5 py-3 space-y-3 overflow-y-auto flex-1">
               <div className="rounded-lg border border-amber-100 bg-amber-50/90 px-3 py-2 text-sm text-amber-950">
-                Esto es una simulación. <strong>No se enviará ningún mensaje.</strong> No se modifican conversaciones ni datos.
+Esto es una simulación. <strong>No se envía ningún mensaje desde aquí.</strong> No se modifican conversaciones ni datos.
               </div>
 
               {dryRunLoading && <p className="text-sm text-slate-600">Analizando conversaciones…</p>}

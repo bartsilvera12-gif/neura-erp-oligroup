@@ -48,6 +48,18 @@ async function tick(): Promise<void> {
     } catch (e) {
       console.error(LOG, "cierre de sorteos", e instanceof Error ? e.message : e);
     }
+
+    try {
+      const { getChatServiceClientForEmpresa } = await import("@/app/api/chat/_chat-service-client");
+      const { runRecontactRulesOnce } = await import("@/lib/chat/recontact-runner");
+      const sb = (await getChatServiceClientForEmpresa(empresaId)) as unknown as import("@/lib/chat/types").SupabaseAdmin;
+      const r = await runRecontactRulesOnce({ supabase: sb, empresaId, dataSchema: schema });
+      if (r.sent > 0 || r.failed > 0) {
+        console.info(LOG, "recontacto por inactividad", { sent: r.sent, failed: r.failed });
+      }
+    } catch (e) {
+      console.error(LOG, "recontacto", e instanceof Error ? e.message : e);
+    }
   } catch (e) {
     console.error(LOG, "tick error", e instanceof Error ? e.message : e);
   } finally {
