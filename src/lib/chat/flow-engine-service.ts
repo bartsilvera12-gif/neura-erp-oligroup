@@ -154,6 +154,37 @@ function whatsAppInteractiveTitleFromOption(o: FlowOption): string {
   return "Opción";
 }
 
+/**
+ * Valida los datos del participante que escribe el cliente (cédula y nombre).
+ * Devuelve el mensaje para pedirle que lo reescriba, o null si está bien.
+ */
+function validateParticipantTextField(fieldName: string, rawValue: string): string | null {
+  const field = fieldName.trim().toLowerCase();
+  const value = rawValue.trim();
+  if (["cedula", "ci", "documento", "cedula_identidad"].includes(field)) {
+    if (!/^[\d.\-\s]+$/.test(value)) {
+      return "La cédula solo debe tener números (por ejemplo 1234567). Escribila de nuevo, por favor.";
+    }
+    const digits = value.replace(/\D/g, "");
+    if (digits.length < 4 || digits.length > 10) {
+      return "La cédula no parece válida. Escribí solo los números, por ejemplo 1234567.";
+    }
+    return null;
+  }
+  if (["nombre_completo", "nombre", "apellido", "nombre_y_apellido"].includes(field)) {
+    const mixed =
+      /\d/.test(value) ||
+      /\b(c\.?\s?i\.?|cedula|cédula|cel|celular|tel|ciudad|ciuda)\b/i.test(value);
+    if (mixed) {
+      return "Escribí solo tu nombre y apellido (sin cédula, celular ni ciudad). Los otros datos te los pedimos a continuación.";
+    }
+    if (value.length < 3) {
+      return "Escribí tu nombre y apellido completos, por favor.";
+    }
+  }
+  return null;
+}
+
 type FlowNode = {
   id: string;
   empresa_id: string;
@@ -3734,6 +3765,36 @@ export function createFlowEngine(ctx: FlowEngineContext) {
         status: "missing_flow_session",
         error: "Sesión de flujo no inicializada; reiniciá el chat o escribí hola.",
       };
+    }
+
+    const participantFieldError = validateParticipantTextField(
+      currentNode.save_as_field ?? "",
+      textValue
+    );
+    if (participantFieldError) {
+      const vCtx = await getConversationSendContext(state.id);
+      const vSend = await flowSendText(vCtx, participantFieldError);
+      if (vSend.ok) {
+        await persistOutgoingMessage({
+          conversation: state,
+          content: participantFieldError,
+          messageType: "text",
+          waMessageId: vSend.waMessageId,
+          raw: vSend.raw,
+          senderType: "system",
+          automationSource: "flow_engine",
+        });
+      }
+      await insertFlowEvent({
+        empresaId: state.empresa_id,
+        conversationId: state.id,
+        flowCode: state.flow_code,
+        nodeCode: currentNode.node_code,
+        flowSessionId: textFlowSid,
+        eventType: "text_capture_rejected",
+        payload: { save_as_field: currentNode.save_as_field ?? null, text_value: textValue },
+      });
+      return { ok: true, status: "text_capture_rejected" };
     }
 
     if (currentNode.save_as_field) {
