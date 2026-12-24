@@ -181,6 +181,12 @@ function validateParticipantTextField(fieldName: string, rawValue: string): stri
     if (value.length < 3) {
       return "Escribí tu nombre y apellido completos, por favor.";
     }
+    if (
+      ["nombre_completo", "nombre_y_apellido"].includes(field) &&
+      value.split(/\s+/).filter(Boolean).length < 2
+    ) {
+      return "Escribí tu nombre y apellido completos (al menos dos palabras), por favor.";
+    }
   }
   return null;
 }
