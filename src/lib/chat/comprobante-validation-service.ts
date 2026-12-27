@@ -110,6 +110,14 @@ export function esComprobanteTransferenciaPendiente(fullText: string): boolean {
 /** Pantallas previas a confirmar la transferencia (botón "Continuar"/"Confirmar"): no es un comprobante de pago. */
 export function esPantallaTransferenciaSinConcretar(fullText: string): boolean {
   const t = (fullText || "").replace(/\s+/g, " ");
+  // Captura de error del banco ("No se logró encontrar el alias"): nunca es un comprobante.
+  if (
+    /no se logr[oó] (encontrar|realizar|completar)|no se (pudo|encontr[oó]) (encontrar )?(el )?alias|alias (no (existe|encontrado|v[aá]lido)|inexistente)/i.test(
+      t
+    )
+  ) {
+    return true;
+  }
   // Comprobantes finales (SIP "cargada con éxito", "en proceso" con ID de transacción): nunca son pantallas previas.
   if (/con [eé]xito|volver al inicio|id transacci[oó]n/i.test(t)) return false;
   if (/antes de realizar la transferencia|verifica los datos antes|vas a transferir|confirm[aá] los datos/i.test(t)) {
@@ -759,6 +767,13 @@ export async function runComprobanteValidationPipeline(ctx: PipelineCtx): Promis
     estado = "revision_manual";
     motivo =
       `monto_ocr_no_confiable:esperado=${montoFlowResult.audit.monto_validacion_esperado_gs};ocr=${montoFlowResult.audit.monto_validacion_ocr_gs}`;
+  } else if (
+    settings.validar_monto_vs_flujo &&
+    montoFlowResult.audit.monto_validacion_status === "omitido_sin_ocr"
+  ) {
+    // No se pudo leer ningún monto: no se aprueba solo; queda en revisión manual (sin orden ni boletas).
+    estado = "revision_manual";
+    motivo = "monto_no_legible";
   } else if (bankFlowResult.apply && !bankFlowResult.ok) {
     estado = "datos_bancarios_incoherentes";
     motivo = bankFlowResult.motivoDetalle ?? "datos_bancarios:discrepancia";
