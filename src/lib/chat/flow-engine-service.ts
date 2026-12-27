@@ -1242,6 +1242,43 @@ export function createFlowEngine(ctx: FlowEngineContext) {
   }
 
   /**
+   * Cliente registrado que tocó "Sí, confirmar" (reutilizar_datos = si) y ya tiene nombre,
+   * cédula y ciudad en la sesión: se saltean los nodos que los piden y los de confirmación de
+   * datos, y se sigue por la opción "correcto" (hacia el cierre de compra).
+   * Si falta algún dato, se devuelve el mismo nodo propuesto (se pide lo que falte como siempre).
+   */
+  async function skipRegisteredCustomerDataNodes(input: {
+    empresaId: string;
+    flowCode: string;
+    proposedNextCode: string;
+    flowData: Record<string, string>;
+  }): Promise<string> {
+    const fd = input.flowData;
+    const has = (k: string) => Boolean(String(fd[k] ?? "").trim());
+    if (String(fd.reutilizar_datos ?? "").trim().toLowerCase() !== "si") return input.proposedNextCode;
+    if (!has("nombre_completo") || !has("cedula") || !has("ciudad")) return input.proposedNextCode;
+    const identityFields = new Set(["nombre_completo", "cedula", "ciudad"]);
+    let cur = input.proposedNextCode.trim();
+    for (let hop = 0; hop < 12; hop++) {
+      const node = await getNode(input.empresaId, input.flowCode, cur);
+      if (!node) break;
+      let next: string | null = null;
+      if (node.node_type === "text" && identityFields.has((node.save_as_field ?? "").trim())) {
+        next = node.next_node_code?.trim() || null;
+      } else if (node.node_code === "confirmacion_de_datos") {
+        next = node.next_node_code?.trim() || null;
+      } else if (node.node_code === "botones_confirmacion_de_datos") {
+        const opts = await getNodeOptions(node.id);
+        const ok = opts.find((o) => String(o.option_value ?? "").trim().toLowerCase() === "correcto");
+        next = ok?.next_node_code?.trim() || null;
+      }
+      if (!next) break;
+      cur = next;
+    }
+    return cur;
+  }
+
+  /**
    * Campos de identidad del participante que NO deben completarse desde sesiones
    * anteriores del mismo número (evita que una compra para un tercero, o datos de una
    * prueba previa, se filtren a la compra actual). Deben venir de la sesión en curso.
@@ -4811,7 +4848,44 @@ export function createFlowEngine(ctx: FlowEngineContext) {
       mergeFlowVars: imgMergePreview,
       gateReason: "image_received",
     });
-    const nextImg = imgGate.effectiveNext;
+    let nextImg = imgGate.effectiveNext;
+
+    // Cliente registrado que confirmó sus datos: con la orden ya creada y el comprobante válido,
+    // no se vuelven a pedir nombre/cédula/ciudad: se va directo al cierre (y sale la boleta).
+    if (imgTicketPackage && state.flow_code) {
+      const regFlowData = imgTicketPackage.flowData;
+      const n1 = await getNode(state.empresa_id, state.flow_code, nextImg);
+      let skipTo = await skipRegisteredCustomerDataNodes({
+        empresaId: state.empresa_id,
+        flowCode: state.flow_code,
+        proposedNextCode: nextImg,
+        flowData: regFlowData,
+      });
+      // Nodo intermedio de solo texto ("verificando…") que lleva a los pedidos de datos: se omite.
+      if (
+        skipTo === nextImg &&
+        n1 &&
+        n1.node_type === "text" &&
+        !n1.save_as_field?.trim() &&
+        n1.next_node_code?.trim()
+      ) {
+        const viaNext = await skipRegisteredCustomerDataNodes({
+          empresaId: state.empresa_id,
+          flowCode: state.flow_code,
+          proposedNextCode: n1.next_node_code.trim(),
+          flowData: regFlowData,
+        });
+        if (viaNext !== n1.next_node_code.trim()) skipTo = viaNext;
+      }
+      if (skipTo !== nextImg) {
+        console.info("[sorteo-ticket] registered_customer_skip_data_nodes", {
+          conversationId: state.id,
+          from: nextImg,
+          to: skipTo,
+        });
+        nextImg = skipTo;
+      }
+    }
 
     const adv = await advanceConversationToNode({
       conversationId: state.id,
