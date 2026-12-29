@@ -54,7 +54,7 @@ export type HandleSifenEnviarPostOptions = {
 export async function handleSifenEnviarPost(
   request: NextRequest,
   params: Promise<{ id: string }>,
-  auth: UsuarioConEmpresa,
+  auth: Pick<UsuarioConEmpresa, "empresa_id">,
   supabase: AppSupabaseClient,
   options: HandleSifenEnviarPostOptions
 ): Promise<NextResponse> {

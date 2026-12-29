@@ -400,8 +400,8 @@ export function buildOfficialRdeFacturaElectronicaXml(
 
   const gEmisParts: string[] = [
     "<gEmis>",
-    /** Mismo relleno 8 dígitos que en el CDC; si no, SET TEST rechaza 1000. */
-    textEl("dRucEm", dRucEmCdc),
+    /** `tRuc`: SIN ceros a la izquierda (si no, la SET rechaza el lote con 0363). El relleno a 8 es solo del CDC. */
+    textEl("dRucEm", formatoCuerpoRucTipoTruc(rucEmCuerpo)),
     textEl("dDVEmi", dDVEmi),
     textEl("iTipCont", iTipContEmi),
     textEl("dNomEmi", dNomEmi),
@@ -437,8 +437,9 @@ export function buildOfficialRdeFacturaElectronicaXml(
     receptor.sifen_i_nat_rec != null &&
     receptor.sifen_i_ti_ope != null
   ) {
+    const innominado = receptor.sifen_i_nat_rec === 2 && receptor.tipo_doc_receptor === 5;
     const dirRec = (receptor.sifen_d_dir_rec ?? "").trim();
-    if (!dirRec) {
+    if (!dirRec && !innominado) {
       throw new Error("SIFEN receptor manual: falta dirección (dDirRec) en el payload.");
     }
     const cr = receptor.sifen_d_num_cas_rec;
@@ -459,6 +460,14 @@ export function buildOfficialRdeFacturaElectronicaXml(
       recParts.push(textEl("dNomRec", receptor.nombre.trim()));
       recParts.push(textEl("dDirRec", dirRec));
       recParts.push(textEl("dNumCasRec", String(casa)));
+    } else if (innominado) {
+      /** Cliente ocasional sin identificar: documento "0" y nombre "Sin Nombre" fijos. */
+      recParts.push(textEl("cPaisRec", "PRY"));
+      recParts.push(textEl("dDesPaisRe", "Paraguay"));
+      recParts.push(textEl("iTipIDRec", "5"));
+      recParts.push(textEl("dDTipIDRec", descripcionTipoDocRecepXml(5, null)));
+      recParts.push(textEl("dNumIDRec", "0"));
+      recParts.push(textEl("dNomRec", "Sin Nombre"));
     } else {
       const cPais = (receptor.codigo_pais_iso3 ?? "").trim().toUpperCase();
       if (!/^[A-Z]{3}$/.test(cPais)) {

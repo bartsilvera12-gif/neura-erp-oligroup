@@ -134,6 +134,32 @@ export function validateReceptorExplicitManual(
       error: "SIFEN receptor manual: indicá el tipo de operación (B2B, B2C, B2G o B2F / exterior).",
     };
   }
+  /** Innominado (cliente ocasional sin identificar): documento "0", nombre "Sin Nombre", sin dirección. */
+  if (nat === "no_contribuyente" && normalizarTipoDocReceptorSifen(cliente.sifen_tipo_doc_receptor) === 5) {
+    if (tiOpe !== 2) {
+      return { ok: false, error: "SIFEN receptor innominado: solo se admite en operaciones B2C (consumidor final)." };
+    }
+    return {
+      ok: true,
+      receptor: {
+        cliente_id: cliente.id,
+        nombre: "Sin Nombre",
+        documento: null,
+        ruc: null,
+        direccion: null,
+        telefono: null,
+        email: null,
+        receptor_extranjero: false,
+        codigo_pais_iso3: "PRY",
+        tipo_doc_receptor: 5,
+        descripcion_tipo_doc_receptor: null,
+        num_id_receptor: "0",
+        sifen_receptor_config_manual: true,
+        sifen_i_nat_rec: 2,
+        sifen_i_ti_ope: 2,
+      },
+    };
+  }
   const dirSifen = direccionDeParaSifen(cliente, nombre);
   if (!dirSifen) {
     return {

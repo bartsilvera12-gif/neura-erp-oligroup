@@ -152,7 +152,9 @@ export async function loadValidatedNotaCreditoSifenPayload(
   const [clienteRes, configRes] = await Promise.all([
     supabase
       .from("clientes")
-      .select("id, empresa, nombre_contacto, nombre, ruc, documento, direccion, telefono, email")
+      .select(
+        "id, empresa, nombre_contacto, nombre, ruc, documento, direccion, telefono, email, sifen_receptor_manual, sifen_receptor_naturaleza, sifen_tipo_doc_receptor"
+      )
       .eq("id", clienteId)
       .eq("empresa_id", empresaId)
       .maybeSingle(),
@@ -218,6 +220,12 @@ export async function loadValidatedNotaCreditoSifenPayload(
       direccion: cli.direccion == null ? null : String(cli.direccion).trim(),
       telefono: cli.telefono == null ? null : String(cli.telefono).trim(),
       email: cli.email == null ? null : String(cli.email).trim(),
+      // Cliente ocasional (innominado): la NC lleva el mismo receptor sin identificar que la factura.
+      ...(cli.sifen_receptor_manual === true &&
+      cli.sifen_receptor_naturaleza === "no_contribuyente" &&
+      Number(cli.sifen_tipo_doc_receptor) === 5
+        ? { sifen_i_nat_rec: 2 as const, sifen_i_ti_ope: 2 as const, tipo_doc_receptor: 5 }
+        : {}),
     },
     notaCredito: {
       id: String((nc as { id: string }).id),
