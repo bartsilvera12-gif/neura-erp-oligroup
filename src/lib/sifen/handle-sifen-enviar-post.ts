@@ -200,7 +200,7 @@ export async function handleSifenEnviarPost(
     });
   }
 
-  const respuestaJson = respuestaRecibeLoteJson(resp);
+  const respuestaJson: Record<string, unknown> = respuestaRecibeLoteJson(resp);
 
   const previousEstado = String(feRow.estado_sifen ?? "firmado");
   const previousError = feRow.error == null ? null : String(feRow.error);
@@ -208,7 +208,8 @@ export async function handleSifenEnviarPost(
   const previousUltima = feRow.sifen_ultima_respuesta_recibe_lote;
   const previousConsultaLote = feRow.sifen_ultima_respuesta_consulta_lote;
 
-  let nuevoEstado: "enviado" | "error_envio";
+  let nuevoEstado: "enviado" | "error_envio" | "aprobado" | "rechazado";
+  let aprobadoAhora = false;
   let nuevoError: string | null;
   let nuevoProt: string | null;
 
@@ -265,6 +266,49 @@ export async function handleSifenEnviarPost(
         .filter(Boolean)
         .join(" — ") || "Respuesta inesperada de recibe-lote.";
     nuevoProt = protTrim.length > 0 && !/^0+$/.test(protTrim) ? protTrim : null;
+
+    /**
+     * La SET no recibió el lote (p. ej. 0363 con protocolo 0): se envía el mismo DE firmado por el
+     * servicio síncrono (recibe.wsdl), que lo valida y devuelve aprobado/rechazado con el motivo real.
+     */
+    try {
+      const sync = await recibirDeSifenSync({
+        xmlFirmadoRde: xmlDl.data.toString("utf8"),
+        empresaConfig: {
+          ambiente: ambienteSoap,
+          certificadoP12: p12Dl.data,
+          certificadoPassword: p12Password,
+        },
+      });
+      const g = sync.gResProc[0];
+      const motivoSync = g
+        ? decodificarEntidadesSoapBasicas(`[${g.dCodRes}] ${g.dMsgRes}`)
+        : (sync.faultString ?? null);
+      const est = (sync.dEstRes ?? "").toLowerCase();
+      respuestaJson.envioSincrono = {
+        httpStatus: sync.httpStatus,
+        dEstRes: sync.dEstRes,
+        dProtAut: sync.dProtAut,
+        dFecProc: sync.dFecProc,
+        gResProc: sync.gResProc,
+        soapFault: sync.soapFault,
+        faultString: sync.faultString,
+        cuerpoSoapCrudo: sync.cuerpoSoapCrudo,
+      };
+      if (!sync.soapFault && /rechaz/.test(est)) {
+        nuevoEstado = "rechazado";
+        nuevoError = motivoSync ?? "Documento rechazado por SET.";
+      } else if (!sync.soapFault && /aprob|acept|autoriz/.test(est)) {
+        nuevoEstado = "aprobado";
+        nuevoError = null;
+        aprobadoAhora = true;
+      } else {
+        nuevoError = `${nuevoError} — Envío directo: ${motivoSync ?? sync.dEstRes ?? "sin respuesta"}`;
+      }
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      nuevoError = `${nuevoError} — Envío directo falló: ${m}`;
+    }
   }
 
   const { data: updatedRow, error: errUpdate } = await supabase
@@ -275,6 +319,7 @@ export async function handleSifenEnviarPost(
       sifen_d_prot_cons_lote: nuevoProt,
       sifen_ultima_respuesta_recibe_lote: respuestaJson,
       sifen_ultima_respuesta_consulta_lote: null,
+      ...(aprobadoAhora ? { sifen_aprobado_at: new Date().toISOString() } : {}),
     })
     .eq("id", feRow.id)
     .eq("empresa_id", auth.empresa_id)
@@ -316,6 +361,7 @@ export async function handleSifenEnviarPost(
         sifen_d_prot_cons_lote: previousProt,
         sifen_ultima_respuesta_recibe_lote: previousUltima,
         sifen_ultima_respuesta_consulta_lote: previousConsultaLote,
+        ...(aprobadoAhora ? { sifen_aprobado_at: null } : {}),
       })
       .eq("id", feRow.id)
       .eq("empresa_id", auth.empresa_id);

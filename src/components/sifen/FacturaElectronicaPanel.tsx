@@ -335,11 +335,22 @@ export function FacturaElectronicaPanel({
         rec?.httpStatus != null && rec.httpStatus >= 200 && rec.httpStatus < 300;
 
       /** Solo éxito real: no mostrar verde si la API guardó error_envio / rechazo de lote. */
+      const protValido = prot.length > 0 && !/^0+$/.test(prot);
       const loteAceptado =
         feResp?.estado_sifen === "enviado" ||
         rec?.loteRecibido === true ||
         codigoEs0300 ||
-        (http2xx && prot.length > 0 && rec?.loteNoEncolado !== true);
+        (http2xx && protValido && rec?.loteNoEncolado !== true);
+
+      if (feResp?.estado_sifen === "aprobado") {
+        if (resumen != null) onResumenLoaded({ ...resumen, factura_electronica: feResp });
+        setFlash({
+          kind: "ok",
+          text: `Factura aprobada por la SET (${etiquetaAmbienteSet})`,
+        });
+        await refresh();
+        return;
+      }
 
       if (!loteAceptado) {
         if (resumen != null && feResp) {
