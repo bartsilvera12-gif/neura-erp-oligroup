@@ -73,7 +73,12 @@ function stripXmlDeclaration(xml: string): string {
 function construirXmlLoteRloteDe(xmlFirmado: string): string {
   const inner = stripXmlDeclaration(xmlFirmado);
   /** `rLoteDE` sin xsi (el `rDE` interior ya trae xmlns e-kuatia). Misma idea que SET.js / ZIP oficial. */
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<rLoteDE>\n${inner}\n</rLoteDE>\n`;
+  /**
+   * Sin saltos de línea ni espacios entre `rLoteDE` y `rDE`: la SET toma esos textos como nodos
+   * distintos del lote (0363 "Lotes con tipos distintos de DE" / 0160 "XML malformado").
+   * El `DE` firmado no se toca (el digest es solo del nodo `DE`).
+   */
+  return `<?xml version="1.0" encoding="UTF-8"?><rLoteDE>${inner}</rLoteDE>`;
 }
 
 function generarDId(): number {
