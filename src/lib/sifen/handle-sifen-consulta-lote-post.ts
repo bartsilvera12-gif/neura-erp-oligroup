@@ -87,7 +87,7 @@ export type HandleSifenConsultaLotePostOptions = {
 export async function handleSifenConsultaLotePost(
   request: NextRequest,
   params: Promise<{ id: string }>,
-  auth: UsuarioConEmpresa,
+  auth: Pick<UsuarioConEmpresa, "empresa_id">,
   supabase: AppSupabaseClient,
   options: HandleSifenConsultaLotePostOptions
 ): Promise<NextResponse> {

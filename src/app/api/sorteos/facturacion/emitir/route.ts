@@ -2,9 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getFacturasSupabaseFromAuth } from "@/lib/facturacion/facturas-service-client";
 import { successResponse, errorResponse } from "@/lib/api/response";
 import { API_ERRORS } from "@/lib/api/errors";
-import { montosFacturaItemParaInsert, tasaIvaDesdeIvaTipo } from "@/lib/facturacion/factura-item-montos";
-import { obtenerSiguienteNumeroFacturaEmpresa } from "@/lib/facturacion/factura-suscripcion-servidor";
-import { toCalendarDateStr } from "@/lib/fechas/calendario";
+import { tasaIvaDesdeIvaTipo } from "@/lib/facturacion/factura-item-montos";
+import { facturarVentaSorteo, obtenerClienteOcasional } from "@/lib/sorteos/facturar-venta";
 
 /**
  * POST /api/sorteos/facturacion/emitir
@@ -14,10 +13,10 @@ import { toCalendarDateStr } from "@/lib/fechas/calendario";
  * (`sorteo_entradas.factura_id`) para el control de duplicados. NO emite a SIFEN: eso lo hace
  * el panel SIFEN existente sobre la factura creada (borrador -> firmar -> enviar -> KuDE).
  *
- * Emisión 100% MANUAL: nunca se llama automáticamente desde la compra de una boleta.
- * Receptor: el `cliente_id` de la venta (persona física con cédula = no contribuyente / B2C).
+ * Emisión manual desde la pantalla. La automática vive en `lib/sorteos/facturacion-automatica.ts`.
+ * Receptor: cliente ocasional (sin identificar) salvo `receptor: "comprador"`, que usa el `cliente_id` de la venta.
  *
- * Body: { entrada_ids: string[], iva_tipo?: "exenta"|"iva_5"|"iva_10" }
+ * Body: { entrada_ids: string[], iva_tipo?: "exenta"|"iva_5"|"iva_10", receptor?: "ocasional"|"comprador" }
  * Devuelve: { results: [{ entrada_id, ok, factura_id?, numero_factura?, error? }], creadas, fallidas }
  */
 export async function POST(request: NextRequest) {
@@ -32,6 +31,7 @@ export async function POST(request: NextRequest) {
     const body = (await request.json().catch(() => ({}))) as {
       entrada_ids?: unknown;
       iva_tipo?: unknown;
+      receptor?: unknown;
     };
 
     const entradaIds = Array.isArray(body.entrada_ids)
@@ -50,8 +50,6 @@ export async function POST(request: NextRequest) {
     }
     const tasaIvaItem = tasaIvaDesdeIvaTipo(ivaTipoRaw);
 
-    const hoy = toCalendarDateStr(new Date().toISOString()) || new Date().toISOString().slice(0, 10);
-
     type Result = {
       entrada_id: string;
       ok: boolean;
@@ -61,138 +59,19 @@ export async function POST(request: NextRequest) {
     };
     const results: Result[] = [];
 
+    const clienteOcasionalId =
+      body.receptor === "comprador" ? null : await obtenerClienteOcasional(supabase, empresaId);
+
     for (const entradaId of entradaIds) {
       try {
-        // 1) Cargar la venta y validar
-        const { data: entrada, error: entErr } = await supabase
-          .from("sorteo_entradas")
-          .select("id, empresa_id, cliente_id, nombre_participante, numero_orden, monto_total, estado_pago, factura_id, created_at")
-          .eq("id", entradaId)
-          .eq("empresa_id", empresaId)
-          .maybeSingle();
-        if (entErr) {
-          results.push({ entrada_id: entradaId, ok: false, error: entErr.message });
-          continue;
-        }
-        if (!entrada) {
-          results.push({ entrada_id: entradaId, ok: false, error: "Venta no encontrada." });
-          continue;
-        }
-        const e = entrada as {
-          cliente_id: string | null;
-          nombre_participante: string | null;
-          numero_orden: number | null;
-          monto_total: number | null;
-          estado_pago: string | null;
-          factura_id: string | null;
-          created_at: string | null;
-        };
-        if (e.factura_id) {
-          results.push({ entrada_id: entradaId, ok: false, error: "Esta venta ya fue facturada." });
-          continue;
-        }
-        if (e.estado_pago !== "confirmado") {
-          results.push({ entrada_id: entradaId, ok: false, error: "Solo se pueden facturar ventas confirmadas." });
-          continue;
-        }
-        const clienteId = String(e.cliente_id ?? "").trim();
-        if (!clienteId) {
-          results.push({ entrada_id: entradaId, ok: false, error: "La venta no tiene un cliente asociado para usar como receptor." });
-          continue;
-        }
-        const monto = Math.round(Number(e.monto_total) || 0);
-        if (monto <= 0) {
-          results.push({ entrada_id: entradaId, ok: false, error: "El monto de la venta no es válido." });
-          continue;
-        }
-
-        // 2) Crear la factura comercial (con la fecha de la venta, en hora de Paraguay)
-        let fechaVenta = hoy;
-        if (e.created_at) {
-          const d = new Date(e.created_at);
-          if (!Number.isNaN(d.getTime())) {
-            fechaVenta = d.toLocaleDateString("en-CA", { timeZone: "America/Asuncion" });
-          }
-        }
-        const numeroFactura = await obtenerSiguienteNumeroFacturaEmpresa(supabase, empresaId);
-        const { data: factura, error: facErr } = await supabase
-          .from("facturas")
-          .insert([
-            {
-              empresa_id: empresaId,
-              cliente_id: clienteId,
-              numero_factura: numeroFactura,
-              fecha: fechaVenta,
-              fecha_vencimiento: fechaVenta,
-              monto,
-              saldo: monto,
-              estado: "Pendiente",
-              tipo: "contado",
-              moneda: "GS",
-            },
-          ])
-          .select("id, numero_factura")
-          .single();
-        if (facErr || !factura?.id) {
-          results.push({ entrada_id: entradaId, ok: false, error: facErr?.message ?? "No se pudo crear la factura." });
-          continue;
-        }
-        const facturaId = (factura as { id: string }).id;
-
-        // 3) Ítem de la factura (monto incluye IVA según la tasa elegida)
-        const ordenTxt = e.numero_orden != null ? ` — orden ${e.numero_orden}` : "";
-        const nombreTxt = (e.nombre_participante ?? "").trim();
-        const descripcion = `Boleta(s) de sorteo${ordenTxt}${nombreTxt ? ` — ${nombreTxt}` : ""}`.slice(0, 200);
-        const linea = montosFacturaItemParaInsert({
-          totalLinea: monto,
-          moneda: "GS",
-          cantidad: 1,
-          precioUnitario: monto,
+        const r = await facturarVentaSorteo({
+          supabase,
+          empresaId,
+          entradaId,
           tasaIva: tasaIvaItem,
+          clienteOcasionalId,
         });
-        const { error: itemErr } = await supabase.from("factura_items").insert({
-          factura_id: facturaId,
-          empresa_id: empresaId,
-          descripcion,
-          cantidad: 1,
-          precio_unitario: linea.precio_unitario,
-          subtotal: linea.subtotal,
-          iva: linea.iva,
-          total: linea.total,
-        });
-        if (itemErr) {
-          await supabase.from("facturas").delete().eq("id", facturaId).eq("empresa_id", empresaId);
-          results.push({ entrada_id: entradaId, ok: false, error: `No se pudo registrar el detalle: ${itemErr.message}` });
-          continue;
-        }
-
-        // 4) Vincular la venta a la factura (guarda anti-duplicado: solo si sigue sin facturar)
-        const { data: linked, error: linkErr } = await supabase
-          .from("sorteo_entradas")
-          .update({ factura_id: facturaId, facturado_at: new Date().toISOString() })
-          .eq("id", entradaId)
-          .eq("empresa_id", empresaId)
-          .is("factura_id", null)
-          .select("id")
-          .maybeSingle();
-        if (linkErr || !linked) {
-          // Alguien la facturó en paralelo (o no se pudo vincular): deshago la factura para no dejar huérfana.
-          await supabase.from("factura_items").delete().eq("factura_id", facturaId).eq("empresa_id", empresaId);
-          await supabase.from("facturas").delete().eq("id", facturaId).eq("empresa_id", empresaId);
-          results.push({
-            entrada_id: entradaId,
-            ok: false,
-            error: linkErr?.message ?? "La venta ya fue facturada por otra operación.",
-          });
-          continue;
-        }
-
-        results.push({
-          entrada_id: entradaId,
-          ok: true,
-          factura_id: facturaId,
-          numero_factura: (factura as { numero_factura?: string }).numero_factura ?? numeroFactura,
-        });
+        results.push({ entrada_id: entradaId, ...r });
       } catch (err) {
         results.push({ entrada_id: entradaId, ok: false, error: err instanceof Error ? err.message : "Error" });
       }

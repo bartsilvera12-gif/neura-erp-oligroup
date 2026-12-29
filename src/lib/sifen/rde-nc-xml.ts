@@ -223,7 +223,7 @@ export function buildOfficialRdeNotaCreditoElectronicaXml(
 
   const gEmisParts: string[] = [
     "<gEmis>",
-    textEl("dRucEm", dRucEmCdc),
+    textEl("dRucEm", formatoCuerpoRucTipoTruc(rucEmCuerpo)),
     textEl("dDVEmi", dDVEmi),
     textEl("iTipCont", iTipContEmi),
     textEl("dNomEmi", dNomEmi),
@@ -252,7 +252,16 @@ export function buildOfficialRdeNotaCreditoElectronicaXml(
   gEmisParts.push("</gEmis>");
 
   const recParts: string[] = ["<gDatRec>"];
-  if (receptor.ruc?.trim()) {
+  if (receptor.sifen_i_nat_rec === 2 && receptor.tipo_doc_receptor === 5) {
+    recParts.push(textEl("iNatRec", "2"));
+    recParts.push(textEl("iTiOpe", "2"));
+    recParts.push(textEl("cPaisRec", "PRY"));
+    recParts.push(textEl("dDesPaisRe", "Paraguay"));
+    recParts.push(textEl("iTipIDRec", "5"));
+    recParts.push(textEl("dDTipIDRec", "Innominado"));
+    recParts.push(textEl("dNumIDRec", "0"));
+    recParts.push(textEl("dNomRec", "Sin Nombre"));
+  } else if (receptor.ruc?.trim()) {
     const { cuerpo: dRucRec, dDV: dDVRec } = splitRucParaXml(receptor.ruc.trim());
     const iTiContRec = sifenEmisorITipContCodigo(receptor.nombre);
     recParts.push(textEl("iNatRec", "1"));
