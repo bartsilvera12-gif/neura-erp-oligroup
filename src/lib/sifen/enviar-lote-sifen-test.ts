@@ -78,7 +78,11 @@ function construirXmlLoteRloteDe(xmlFirmado: string): string {
    * distintos del lote (0363 "Lotes con tipos distintos de DE" / 0160 "XML malformado").
    * El `DE` firmado no se toca (el digest es solo del nodo `DE`).
    */
-  return `<?xml version="1.0" encoding="UTF-8"?><rLoteDE>${inner}</rLoteDE>`;
+  /**
+   * `rLoteDE` va en el namespace e-kuatia (XSD siRecepLoteDE: elementFormDefault qualified). Sin él la SET no
+   * reconoce el elemento raíz y responde 0363 al recibir el lote y 0160 "XML malformado" al consultarlo.
+   */
+  return `<?xml version="1.0" encoding="UTF-8"?><rLoteDE xmlns="${SIFEN_NS}">${inner}</rLoteDE>`;
 }
 
 function generarDId(): number {

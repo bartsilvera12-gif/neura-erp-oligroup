@@ -220,7 +220,7 @@ export async function handleSifenEnviarPost(
   const loteAceptadoPorSet =
     resp.loteRecibido ||
     codigoEs0300 ||
-    (http2xx && protTrim.length > 0 && !resp.loteNoEncolado);
+    (http2xx && protTrim.length > 0 && !/^0+$/.test(protTrim) && !resp.loteNoEncolado);
 
   const consultaLoteHint =
     ambienteSoap === "produccion"
@@ -236,7 +236,7 @@ export async function handleSifenEnviarPost(
     const baseErr =
       [resp.dMsgRes, resp.dCodRes ? `Código ${resp.dCodRes}` : null].filter(Boolean).join(" — ") ||
       "SET no encoló el lote (0301).";
-    nuevoProt = protTrim.length > 0 ? protTrim : null;
+    nuevoProt = protTrim.length > 0 && !/^0+$/.test(protTrim) ? protTrim : null;
     let detalleRecibeSync = "";
     try {
       const sync = await recibirDeSifenSync({
@@ -264,7 +264,7 @@ export async function handleSifenEnviarPost(
       [resp.dMsgRes, code ? `Código ${code}` : null, `HTTP ${resp.httpStatus}`]
         .filter(Boolean)
         .join(" — ") || "Respuesta inesperada de recibe-lote.";
-    nuevoProt = protTrim.length > 0 ? protTrim : null;
+    nuevoProt = protTrim.length > 0 && !/^0+$/.test(protTrim) ? protTrim : null;
   }
 
   const { data: updatedRow, error: errUpdate } = await supabase
